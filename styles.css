@@ -1582,6 +1582,95 @@ html, body {
 
 .easy-stat-val.blue { color: #64d2ff; }
 
+/* Personalized "Hei Iosif" PIN Login Gate */
+.iosif-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 2600;
+  background: radial-gradient(circle at top, rgba(10, 132, 255, 0.22), #07080b 65%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.iosif-gate[hidden] { display: none; }
+
+.iosif-gate-card {
+  width: 100%;
+  max-width: 390px;
+  padding: 30px 24px;
+  border-radius: 28px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: 0 28px 60px rgba(0, 0, 0, 0.65);
+}
+
+.iosif-badge {
+  font-size: 13px;
+  font-weight: 700;
+  color: #64d2ff;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.iosif-title {
+  font-size: 32px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  margin: 0;
+  color: #ffffff;
+}
+
+.iosif-sub {
+  font-size: 15.5px;
+  color: #c7c7cc;
+  line-height: 1.4;
+  margin: 0 0 4px;
+}
+
+.iosif-pin-input {
+  width: 100%;
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: 0.35em;
+  text-align: center;
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  outline: none;
+}
+
+.iosif-pin-input:focus {
+  border-color: #0a84ff;
+  box-shadow: 0 0 0 4px rgba(10, 132, 255, 0.25);
+}
+
+.iosif-error {
+  font-size: 14px;
+  font-weight: 600;
+  color: #ff453a;
+}
+
+.iosif-login-btn {
+  width: 100%;
+  padding: 16px;
+  font-size: 17px;
+  border-radius: 16px;
+  border: none;
+  cursor: pointer;
+}
+
+.iosif-tracker-link {
+  margin-top: 4px;
+  font-size: 13px;
+  opacity: 0.85;
+}
+
 .easy-wait-spot-box {
   background: rgba(10, 132, 255, 0.14);
   border: 1px solid rgba(100, 210, 255, 0.34);

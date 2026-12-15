@@ -2784,12 +2784,105 @@ if (urlSharePin.length >= 4) {
   localStorage.removeItem('taksitutka_share_pin');
 }
 
+// Personalized "Hei Iosif" PIN Gate (PIN: 1994)
+const DRIVER_REQUIRED_PIN = '1994';
+
+function setupIosifPinGate() {
+  const gate = document.getElementById('iosif-gate');
+  const pinInput = document.getElementById('iosif-pin-input');
+  const errEl = document.getElementById('iosif-error');
+  const loginBtn = document.getElementById('iosif-login-btn');
+  const trackerLink = document.getElementById('iosif-tracker-link');
+  if (!gate || !pinInput || !loginBtn) return;
+
+  // Skip gate if already in tracking mode (?track=1994 or saved trackPin) or already unlocked
+  const alreadyUnlocked =
+    Boolean(state.trackPin) ||
+    localStorage.getItem('taksitutka_iosif_unlocked') === '1';
+
+  if (!alreadyUnlocked) {
+    gate.hidden = false;
+    setTimeout(() => pinInput.focus(), 150);
+  }
+
+  const unlockAndShareGps = () => {
+    const val = (pinInput.value || '').trim();
+    if (val !== DRIVER_REQUIRED_PIN) {
+      if (errEl) errEl.hidden = false;
+      pinInput.focus();
+      pinInput.select();
+      return;
+    }
+    if (errEl) errEl.hidden = true;
+    localStorage.setItem('taksitutka_iosif_unlocked', '1');
+    state.sharePin = DRIVER_REQUIRED_PIN;
+    state.trackPin = '';
+    localStorage.setItem('taksitutka_share_pin', DRIVER_REQUIRED_PIN);
+    localStorage.removeItem('taksitutka_track_pin');
+    updateShareTrackButtonsUi();
+    gate.hidden = true;
+
+    // Immediately request GPS permission on user gesture and push live position!
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const { latitude, longitude, speed, accuracy, heading } = pos.coords;
+          const kmh = typeof speed === 'number' && speed >= 0 ? Math.round(speed * 3.6) : 0;
+          state.lastSharePushTs = 0;
+          pushSharedDriverLocation(latitude, longitude, kmh, heading || 0);
+          setDriverPosition(latitude, longitude, 'gps', { speed, accuracy, heading });
+          startContinuousGps(true);
+        },
+        () => {
+          startContinuousGps(true);
+        },
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+      );
+    } else {
+      startContinuousGps(true);
+    }
+  };
+
+  loginBtn.addEventListener('click', unlockAndShareGps);
+  pinInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') unlockAndShareGps();
+  });
+
+  if (trackerLink) {
+    trackerLink.addEventListener('click', () => {
+      const val = (pinInput.value || '').trim();
+      if (val !== DRIVER_REQUIRED_PIN) {
+        if (errEl) {
+          errEl.textContent = 'Kirjoita ensin PIN-koodi (1994) seurantaa varten.';
+          errEl.hidden = false;
+        }
+        pinInput.focus();
+        return;
+      }
+      if (errEl) errEl.hidden = true;
+      state.trackPin = DRIVER_REQUIRED_PIN;
+      state.sharePin = '';
+      localStorage.setItem('taksitutka_track_pin', DRIVER_REQUIRED_PIN);
+      localStorage.removeItem('taksitutka_share_pin');
+      updateShareTrackButtonsUi();
+      gate.hidden = true;
+      const easyAppEl = document.getElementById('easy-app');
+      if (easyAppEl) easyAppEl.hidden = true;
+      setTimeout(() => map && map.invalidateSize(), 150);
+      pollTrackedTaxi();
+    });
+  }
+}
+
 initMap();
 bindEvents();
 updateDashboard();
 refreshAllLiveData();
 startHslDelayRadar();
-startContinuousGps(Boolean(state.sharePin));
+setupIosifPinGate();
+if (state.sharePin || localStorage.getItem('taksitutka_iosif_unlocked') === '1') {
+  startContinuousGps(Boolean(state.sharePin));
+}
 updateShareTrackButtonsUi();
 
 if (state.trackPin) {

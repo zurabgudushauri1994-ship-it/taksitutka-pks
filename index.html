@@ -402,6 +402,31 @@
     </aside>
   </div>
 
+  <!-- Personalized Welcome & PIN Login Screen for Iosif -->
+  <div class="iosif-gate" id="iosif-gate" hidden>
+    <div class="iosif-gate-card glass">
+      <div class="iosif-badge">🚕 Taksitutka PKS</div>
+      <h1 class="iosif-title">Hei Iosif! 👋</h1>
+      <p class="iosif-sub">Kirjoita PIN-koodi ja salli sijainti aloittaaksesi ajovuoron.</p>
+      <input
+        class="iosif-pin-input"
+        id="iosif-pin-input"
+        type="tel"
+        inputmode="numeric"
+        maxlength="6"
+        autocomplete="one-time-code"
+        placeholder="PIN-koodi"
+      />
+      <div class="iosif-error" id="iosif-error" hidden>Väärä PIN-koodi. Yritä uudelleen.</div>
+      <button class="easy-btn-primary iosif-login-btn" id="iosif-login-btn">
+        Kirjaudu sisään ja salli sijainti
+      </button>
+      <button class="easy-text-link iosif-tracker-link" id="iosif-tracker-link">
+        👀 Avaa seurantanäkymä (näytä Iosifin sijainti)
+      </button>
+    </div>
+  </div>
+
   <!-- Senior-Friendly / Simple Phone App View (Default on launch!) -->
   <div class="easy-app" id="easy-app">
     <div class="easy-header">
