@@ -63,6 +63,8 @@ const state = {
   wakeLock: null,
   userPos: null,
   trackPin: localStorage.getItem('taksitutka_track_pin') || '',
+  sharePin: localStorage.getItem('taksitutka_share_pin') || '',
+  lastSharePushTs: 0,
   trackedTaxi: null,
   weather: null,
   trains: [],
@@ -1098,6 +1100,7 @@ function setDriverPosition(lat, lng, source = 'gps', extras = {}) {
 
   if (source === 'gps') {
     analyzeDriverGpsBehavior(lat, lng, state.gpsSpeedKmh);
+    pushSharedDriverLocation(lat, lng, state.gpsSpeedKmh, extras.heading);
   }
 
   // Record breadcrumb trail for live GPS movement
@@ -1115,9 +1118,13 @@ function setDriverPosition(lat, lng, source = 'gps', extras = {}) {
   }
 
   const telemetryLine =
-    source === 'gps'
-      ? `GPS aktiivinen${state.gpsSpeedKmh != null ? ` · ${state.gpsSpeedKmh} km/h` : ''}${state.gpsAccuracyM != null ? ` (±${state.gpsAccuracyM} m)` : ''}`
-      : 'Asetettu kartalta (paina 📍 palataksesi GPS:ään)';
+    source === 'tracked'
+      ? `Live-seuranta (PIN ${state.trackPin})${state.gpsSpeedKmh != null ? ` · ${state.gpsSpeedKmh} km/h` : ''}`
+      : source === 'gps'
+        ? `GPS aktiivinen${state.gpsSpeedKmh != null ? ` · ${state.gpsSpeedKmh} km/h` : ''}${state.gpsAccuracyM != null ? ` (±${state.gpsAccuracyM} m)` : ''}`
+        : 'Asetettu kartalta (paina 📍 palataksesi GPS:ään)';
+
+  const markerTitle = source === 'tracked' ? '🚕 Isän taksi (LIVE)' : 'Sinun sijaintisi';
 
   if (userMarker) map.removeLayer(userMarker);
   userMarker = L.marker([lat, lng], {
@@ -1127,7 +1134,7 @@ function setDriverPosition(lat, lng, source = 'gps', extras = {}) {
       iconSize: [0, 0],
     }),
   })
-    .bindPopup(`<div class="popup-box"><h4>Sinun sijaintisi</h4><p>${telemetryLine}</p></div>`)
+    .bindPopup(`<div class="popup-box"><h4>${markerTitle}</h4><p>${telemetryLine}</p></div>`)
     .addTo(map);
 
   if (state.followDriver && source === 'gps') {
@@ -1152,6 +1159,12 @@ function startContinuousGps(centerOnFix = false) {
       const dLng = (longitude - 24.91) * 55;
       if (Math.sqrt(dLat * dLat + dLng * dLng) > 65 && !centerOnFix) return;
 
+      // Always share live GPS heartbeat if dad enabled PIN sharing (even when parked)
+      if (state.sharePin) {
+        const kmh = typeof pos.coords.speed === 'number' && pos.coords.speed >= 0 ? Math.round(pos.coords.speed * 3.6) : 0;
+        pushSharedDriverLocation(latitude, longitude, kmh, pos.coords.heading || 0);
+      }
+
       // Throttle tiny GPS jitter (< 80 m) to keep UI smooth and battery-friendly
       if (state.lastGpsUpdatePos) {
         const mLat = (latitude - state.lastGpsUpdatePos.lat) * 111000;
@@ -1163,6 +1176,7 @@ function startContinuousGps(centerOnFix = false) {
       setDriverPosition(latitude, longitude, 'gps', {
         speed: pos.coords.speed,
         accuracy: pos.coords.accuracy,
+        heading: pos.coords.heading,
       });
       if (!hasCentered) {
         hasCentered = true;
@@ -2402,7 +2416,7 @@ function bindEvents() {
     updateDashboard();
   });
 
-  // Private PIN-Protected Live Taxi Tracking (Traccar / OwnTracks)
+  // Private PIN-Protected Live Taxi Sharing & Tracking (Direct Browser GPS + Traccar)
   const trackModal = document.getElementById('track-taxi-modal');
   const pinInput = document.getElementById('track-pin-input');
   const urlBox = document.getElementById('traccar-url-box');
@@ -2410,36 +2424,75 @@ function bindEvents() {
   const updateTraccarUrlPreview = () => {
     const pin = (pinInput.value || '').trim();
     if (pin.length >= 4) {
-      urlBox.innerHTML = `<strong>Laita tämä osoite isän Traccar Client -sovellukseen:</strong><br/><code>${window.location.origin}/api/traccar?pin=${encodeURIComponent(pin)}</code>`;
+      const origin = window.location.origin;
+      urlBox.innerHTML =
+        `<strong>1. Suora linkki isälle (ei tarvitse sovelluksia):</strong><br/>` +
+        `<code>${origin}/?share=${encodeURIComponent(pin)}</code><br/><br/>` +
+        `<strong>2. Vaihtoehtoinen Traccar Client -osoite (taustaseuranta):</strong><br/>` +
+        `<code>${origin}/api/traccar?pin=${encodeURIComponent(pin)}</code>`;
     } else {
-      urlBox.textContent = 'Syötä vähintään 4 merkkiä pitkä PIN-koodi.';
+      urlBox.textContent = 'Syötä vähintään 4 merkkiä pitkä PIN-koodi (esim. 1994).';
     }
   };
 
-  pinInput.addEventListener('input', updateTraccarUrlPreview);
-  document.getElementById('open-track-taxi-btn').addEventListener('click', () => {
-    pinInput.value = state.trackPin;
+  const openTrackModal = () => {
+    pinInput.value = state.sharePin || state.trackPin || '1994';
     updateTraccarUrlPreview();
     trackModal.hidden = false;
-  });
+  };
+
+  pinInput.addEventListener('input', updateTraccarUrlPreview);
+  document.getElementById('open-track-taxi-btn').addEventListener('click', openTrackModal);
+  const easyTrackBtn = document.getElementById('easy-track-btn');
+  if (easyTrackBtn) easyTrackBtn.addEventListener('click', openTrackModal);
   document.getElementById('close-track-taxi').addEventListener('click', () => (trackModal.hidden = true));
   trackModal.addEventListener('click', (e) => {
     if (e.target === trackModal) trackModal.hidden = true;
   });
+
+  // Isän puhelin: jaa oma selain-GPS suoraan PIN-koodilla
+  const startShareBtn = document.getElementById('start-share-pin-btn');
+  if (startShareBtn) {
+    startShareBtn.addEventListener('click', () => {
+      const pin = pinInput.value.trim();
+      if (pin.length < 4) return;
+      state.sharePin = pin;
+      state.trackPin = '';
+      localStorage.setItem('taksitutka_share_pin', pin);
+      localStorage.removeItem('taksitutka_track_pin');
+      updateShareTrackButtonsUi();
+      trackModal.hidden = true;
+      startContinuousGps(true);
+      if (state.userPos) {
+        state.lastSharePushTs = 0;
+        pushSharedDriverLocation(state.userPos.lat, state.userPos.lng, state.gpsSpeedKmh || 0, 0);
+      }
+    });
+  }
+
+  // Sinun koneesi: seuraa isän taksia kartalla
   document.getElementById('save-track-pin-btn').addEventListener('click', () => {
     const pin = pinInput.value.trim();
     if (pin.length < 4) return;
     state.trackPin = pin;
+    state.sharePin = '';
     localStorage.setItem('taksitutka_track_pin', pin);
-    document.getElementById('open-track-taxi-btn').classList.add('live');
+    localStorage.removeItem('taksitutka_share_pin');
+    updateShareTrackButtonsUi();
     trackModal.hidden = true;
+    const easyAppEl = document.getElementById('easy-app');
+    if (easyAppEl) easyAppEl.hidden = true;
+    setTimeout(() => map && map.invalidateSize(), 120);
     pollTrackedTaxi();
   });
+
   document.getElementById('stop-track-pin-btn').addEventListener('click', () => {
     state.trackPin = '';
+    state.sharePin = '';
     state.trackedTaxi = null;
     localStorage.removeItem('taksitutka_track_pin');
-    document.getElementById('open-track-taxi-btn').classList.remove('live');
+    localStorage.removeItem('taksitutka_share_pin');
+    updateShareTrackButtonsUi();
     trackModal.hidden = true;
   });
 
@@ -2652,6 +2705,44 @@ function syncRainRadarLayer() {
   }
 }
 
+function updateShareTrackButtonsUi() {
+  const mapBtn = document.getElementById('open-track-taxi-btn');
+  const easyBtn = document.getElementById('easy-track-btn');
+  if (state.sharePin) {
+    if (mapBtn) {
+      mapBtn.classList.add('live');
+      mapBtn.textContent = `📡 Jaetaan (${state.sharePin})`;
+    }
+    if (easyBtn) easyBtn.textContent = `📡 LIVE`;
+  } else if (state.trackPin) {
+    if (mapBtn) {
+      mapBtn.classList.add('live');
+      mapBtn.textContent = `🚕 Seurataan`;
+    }
+    if (easyBtn) easyBtn.textContent = `👀 LIVE`;
+  } else {
+    if (mapBtn) {
+      mapBtn.classList.remove('live');
+      mapBtn.textContent = `🚕 Seuraa`;
+    }
+    if (easyBtn) easyBtn.textContent = `🚕 PIN`;
+  }
+}
+
+async function pushSharedDriverLocation(lat, lng, speedKmh = 0, heading = 0) {
+  if (!state.sharePin) return;
+  const now = Date.now();
+  if (now - state.lastSharePushTs < 8000) return;
+  state.lastSharePushTs = now;
+  try {
+    const speedKnots = ((speedKmh || 0) / 1.852).toFixed(2);
+    const url = `/api/traccar?pin=${encodeURIComponent(state.sharePin)}&lat=${encodeURIComponent(lat.toFixed(6))}&lon=${encodeURIComponent(lng.toFixed(6))}&speed=${speedKnots}&bearing=${Math.round(heading || 0)}`;
+    await fetch(url, { method: 'POST' });
+  } catch {
+    // ignore transient network errors
+  }
+}
+
 async function pollTrackedTaxi() {
   if (!state.trackPin) return;
   try {
@@ -2660,15 +2751,37 @@ async function pollTrackedTaxi() {
     const data = await res.json();
     if (data.active && typeof data.lat === 'number' && typeof data.lng === 'number') {
       state.trackedTaxi = data;
-      document.getElementById('open-track-taxi-btn').textContent = `🚕 ${data.speedKmh || 0} km/h`;
-      setDriverPosition(data.lat, data.lng, 'gps', {
+      const mapBtn = document.getElementById('open-track-taxi-btn');
+      if (mapBtn) mapBtn.textContent = `🚕 ${data.speedKmh || 0} km/h`;
+      const easyBtn = document.getElementById('easy-track-btn');
+      if (easyBtn) easyBtn.textContent = `🚕 ${data.speedKmh || 0} km/h`;
+      setDriverPosition(data.lat, data.lng, 'tracked', {
         speed: (data.speedKmh || 0) / 3.6,
         accuracy: 15,
       });
+      if (map) {
+        map.panTo([data.lat, data.lng], { animate: true, duration: 0.6 });
+      }
     }
   } catch {
     // ignore transient poll errors
   }
+}
+
+// Auto-configure from URL parameters (?share=1994 for dad's phone, ?track=1994 for your PC)
+const urlParams = new URLSearchParams(window.location.search);
+const urlSharePin = (urlParams.get('share') || '').trim();
+const urlTrackPin = (urlParams.get('track') || '').trim();
+if (urlSharePin.length >= 4) {
+  state.sharePin = urlSharePin;
+  state.trackPin = '';
+  localStorage.setItem('taksitutka_share_pin', urlSharePin);
+  localStorage.removeItem('taksitutka_track_pin');
+} else if (urlTrackPin.length >= 4) {
+  state.trackPin = urlTrackPin;
+  state.sharePin = '';
+  localStorage.setItem('taksitutka_track_pin', urlTrackPin);
+  localStorage.removeItem('taksitutka_share_pin');
 }
 
 initMap();
@@ -2676,13 +2789,18 @@ bindEvents();
 updateDashboard();
 refreshAllLiveData();
 startHslDelayRadar();
-startContinuousGps(false);
+startContinuousGps(Boolean(state.sharePin));
+updateShareTrackButtonsUi();
 
 if (state.trackPin) {
-  document.getElementById('open-track-taxi-btn').classList.add('live');
+  if (urlTrackPin.length >= 4) {
+    const easyAppEl = document.getElementById('easy-app');
+    if (easyAppEl) easyAppEl.hidden = true;
+    setTimeout(() => map && map.invalidateSize(), 150);
+  }
   pollTrackedTaxi();
 }
-setInterval(pollTrackedTaxi, 15 * 1000);
+setInterval(pollTrackedTaxi, 10 * 1000);
 
 // Register PWA Service Worker for "Add to Home Screen" installation
 if ('serviceWorker' in navigator) {

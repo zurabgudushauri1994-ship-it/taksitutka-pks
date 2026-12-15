@@ -411,6 +411,7 @@
       </div>
       <div class="easy-header-right">
         <span class="easy-weather" id="easy-weather">--°C</span>
+        <button class="easy-map-switch" id="easy-track-btn" title="Jaa oma sijainti tai seuraa taksia PIN-koodilla">🚕 PIN</button>
         <button class="easy-map-switch" id="theme-toggle-btn" title="Vaihda päivä- tai yötila (auringonpaiste / pimeä)">☀️</button>
         <button class="easy-map-switch" id="easy-to-map-btn">🗺️ Kartta</button>
       </div>
@@ -680,22 +681,23 @@
     </div>
   </div>
 
-  <!-- Private PIN-Protected Live Taxi Tracker Sheet (Traccar / OwnTracks) -->
+  <!-- Private PIN-Protected Live Taxi Tracker Sheet (Direct Browser GPS + Traccar) -->
   <div class="modal-backdrop" id="track-taxi-modal" hidden>
     <div class="modal-card glass">
       <div class="modal-head">
-        <h2>🚕 Seuraa isän taksia (PIN-suojattu)</h2>
+        <h2>🚕 Live-sijainti (PIN-suojattu)</h2>
         <button class="close-btn" id="close-track-taxi" aria-label="Sulje">✕</button>
       </div>
       <div class="modal-body">
-        <p>Syötä yhteinen salainen PIN-koodi (väh. 4 merkkiä). Kun isäsi puhelimessa on ilmainen <strong>Traccar Client</strong> -sovellus päällä, hänen taksinsa liikkuu livenä tällä kartalla!</p>
-        <input class="modal-input" id="track-pin-input" type="text" placeholder="Salainen PIN (esim. 739152)" />
-        <div class="detail-signal-item" id="traccar-url-box" style="word-break:break-all;font-size:12px;">
-          Traccar-palvelimen osoite isän puhelimeen ilmestyy tähän kun syötät PIN-koodin.
+        <p>Syötä yhteinen salainen <strong>PIN-koodi</strong> (esim. <strong>1994</strong>). Erillisiä sovelluksia ei tarvita!</p>
+        <input class="modal-input" id="track-pin-input" type="text" inputmode="numeric" placeholder="Salainen PIN (esim. 1994)" />
+        <div class="hero-actions" style="flex-direction:column;gap:8px;">
+          <button class="apple-btn primary" id="start-share-pin-btn">📡 Jaa oma sijainti (Isän puhelin)</button>
+          <button class="apple-btn primary" id="save-track-pin-btn" style="background:#30d158;">👀 Seuraa taksia kartalla (Sinun koneesi)</button>
+          <button class="apple-btn secondary" id="stop-track-pin-btn">Lopeta jako / seuranta</button>
         </div>
-        <div class="hero-actions">
-          <button class="apple-btn primary" id="save-track-pin-btn">Käynnistä seuranta</button>
-          <button class="apple-btn secondary" id="stop-track-pin-btn">Lopeta</button>
+        <div class="detail-signal-item" id="traccar-url-box" style="word-break:break-all;font-size:12px;margin-top:8px;">
+          Kun isä painaa "Jaa oma sijainti" ja sallii GPS:n, hänen autonsa näkyy sinulle heti kartalla samalla PIN-koodilla.
         </div>
       </div>
     </div>
