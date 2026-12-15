@@ -125,12 +125,20 @@
         <div class="glass layers-popover" id="layers-popover" hidden>
           <div class="popover-title">Karttanäkymä &amp; God's Eye</div>
           <label class="layer-row">
-            <span>Satelliittikartta</span>
+            <span>Satelliittikartta (Esri HD)</span>
             <input type="checkbox" class="ios-switch" id="toggle-satellite" />
+          </label>
+          <label class="layer-row">
+            <span>🛰️ NASA Live-satelliitti</span>
+            <input type="checkbox" class="ios-switch" id="toggle-nasa-gibs" />
           </label>
           <label class="layer-row">
             <span>Live-sadetutka</span>
             <input type="checkbox" class="ios-switch" id="toggle-radar-tiles" />
+          </label>
+          <label class="layer-row">
+            <span>🚧 Onnettomuudet (<span id="incident-count">0</span>)</span>
+            <input type="checkbox" class="ios-switch" id="toggle-incidents" checked />
           </label>
           <label class="layer-row">
             <span>Taksiruuhka (arvio)</span>
@@ -173,6 +181,8 @@
             <span>Pikalaturit (<span id="pitstop-count">7</span>)</span>
             <input type="checkbox" class="ios-switch" id="toggle-pitstops" />
           </label>
+          <div class="popover-sep"></div>
+          <div class="space-weather-line" id="space-weather-line">🛰️ GPS-satelliitit: Haetaan NOAA Kp...</div>
           <label class="layer-row">
             <span>Tapahtumat (<span id="event-count">0</span>)</span>
             <input type="checkbox" class="ios-switch" id="toggle-events" />
@@ -484,6 +494,17 @@
         <button class="easy-plat-btn" data-city="Helsinki">Helsinki</button>
         <button class="easy-plat-btn" data-city="Espoo">Espoo</button>
         <button class="easy-plat-btn" data-city="Vantaa">Vantaa</button>
+      </div>
+
+      <!-- Incoming Dispatcher Push Card (Son -> Iosif live suggestion!) -->
+      <div class="iosif-dispatch-banner" id="iosif-dispatch-banner" hidden>
+        <div class="dispatch-top">
+          <span class="dispatch-badge">📨 EHDOTUS KARTALTA</span>
+          <button class="dispatch-close" id="dispatch-dismiss-btn" aria-label="Sulje">✕</button>
+        </div>
+        <h3 class="dispatch-title" id="dispatch-title">Kohde</h3>
+        <p class="dispatch-sub" id="dispatch-sub"></p>
+        <a class="easy-btn-primary" id="dispatch-nav-btn" href="#" target="_blank" rel="noopener">🧭 Navigoi tähän</a>
       </div>
 
       <!-- Urgent Plain-Finnish Notice (only if active) -->

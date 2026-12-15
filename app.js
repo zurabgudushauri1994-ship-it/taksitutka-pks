@@ -152,6 +152,18 @@ let userMarker = null;
 let trackedTaxiMarker = null;
 let trackedTaxiTrailLine = null;
 const trackedTaxiTrailCoords = [];
+let nasaGibsLayer = null;
+let incidentLayer = null;
+let lastDispatchSeenId = '';
+let cachedPhoneBattery = null;
+if (navigator.getBattery) {
+  navigator.getBattery().then((b) => {
+    cachedPhoneBattery = Math.round(b.level * 100);
+    b.addEventListener('levelchange', () => {
+      cachedPhoneBattery = Math.round(b.level * 100);
+    });
+  }).catch(() => {});
+}
 const markerById = new Map();
 const hslDelayedMap = new Map();
 const hslLiveMap = new Map();
@@ -460,6 +472,7 @@ function renderMapHotspots(spots) {
         <div class="popup-links">
           <a href="${googleMapsUrl(spot.lat, spot.lng)}" target="_blank" rel="noopener" style="background:#f5b700;color:#111;">🧭 Maps</a>
           <a href="${wazeUrl(spot.lat, spot.lng)}" target="_blank" rel="noopener" style="background:#33ccff;color:#09131c;">🚗 Waze</a>
+          <button type="button" onclick="window.sendDispatchToIosif('${spot.id}')" style="border:none;border-radius:8px;padding:6px 10px;background:#30d158;color:#05140b;font-weight:700;cursor:pointer;">📨 Lähetä Iosifille</button>
         </div>
       </div>
     `;
@@ -2401,6 +2414,43 @@ function bindEvents() {
     }
   });
 
+  const toggleNasa = document.getElementById('toggle-nasa-gibs');
+  if (toggleNasa) {
+    toggleNasa.addEventListener('change', (e) => {
+      if (e.target.checked) {
+        if (!nasaGibsLayer) {
+          const d = new Date(Date.now() - 24 * 3600 * 1000);
+          const isoDate = d.toISOString().slice(0, 10);
+          nasaGibsLayer = L.tileLayer(
+            `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_SNPP_CorrectedReflectance_TrueColor/default/${isoDate}/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpg`,
+            { maxNativeZoom: 9, maxZoom: 18, opacity: 0.72, attribution: 'NASA GIBS VIIRS' }
+          );
+        }
+        nasaGibsLayer.addTo(map);
+      } else if (nasaGibsLayer) {
+        map.removeLayer(nasaGibsLayer);
+      }
+    });
+  }
+
+  const toggleIncidents = document.getElementById('toggle-incidents');
+  if (toggleIncidents) {
+    toggleIncidents.addEventListener('change', (e) => {
+      if (incidentLayer) {
+        if (e.target.checked) incidentLayer.addTo(map);
+        else map.removeLayer(incidentLayer);
+      }
+    });
+  }
+
+  const dismissDispatchBtn = document.getElementById('dispatch-dismiss-btn');
+  if (dismissDispatchBtn) {
+    dismissDispatchBtn.addEventListener('click', () => {
+      const b = document.getElementById('iosif-dispatch-banner');
+      if (b) b.hidden = true;
+    });
+  }
+
   document.getElementById('toggle-radar-tiles').addEventListener('change', (e) => {
     state.showRadarTiles = e.target.checked;
     syncRainRadarLayer();
@@ -2907,10 +2957,117 @@ async function pushSharedDriverLocation(lat, lng, speedKmh = 0, heading = 0) {
   state.lastSharePushTs = now;
   try {
     const speedKnots = ((speedKmh || 0) / 1.852).toFixed(2);
-    const url = `/api/traccar?pin=${encodeURIComponent(state.sharePin)}&lat=${encodeURIComponent(lat.toFixed(6))}&lon=${encodeURIComponent(lng.toFixed(6))}&speed=${speedKnots}&bearing=${Math.round(heading || 0)}`;
+    const battParam = cachedPhoneBattery != null ? `&batt=${cachedPhoneBattery}` : '';
+    const accParam = state.gpsAccuracyM != null ? `&accuracy=${state.gpsAccuracyM}` : '';
+    const url = `/api/traccar?pin=${encodeURIComponent(state.sharePin)}&lat=${encodeURIComponent(lat.toFixed(6))}&lon=${encodeURIComponent(lng.toFixed(6))}&speed=${speedKnots}&bearing=${Math.round(heading || 0)}${battParam}${accParam}`;
     await fetch(url, { method: 'POST' });
   } catch {
     // ignore transient network errors
+  }
+}
+
+function compassArrowFromBearing(deg) {
+  if (deg == null || Number.isNaN(deg)) return '';
+  const dirs = ['⬆️ P', '↗️ KO', '➡️ I', '↘️ KA', '⬇️ E', '↙️ LO', '⬅️ L', '↖️ LU'];
+  return dirs[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
+}
+
+// Fetch Live NOAA Space Weather (GPS Satellite Precision & Aurora Alert) + Fintraffic Road Incidents
+async function refreshSpaceAndRoadApis() {
+  try {
+    const swRes = await fetch('/api/space-weather');
+    if (swRes.ok) {
+      const sw = await swRes.json();
+      const swEl = document.getElementById('space-weather-line');
+      if (swEl) {
+        swEl.textContent = `🛰️ NOAA GPS-satelliitit: Kp ${sw.kp} · ${sw.gpsStatus}${sw.auroraLikely ? ' · 🌌 Revontulia!' : ''}`;
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    const incRes = await fetch('/api/road-incidents');
+    if (incRes.ok && map) {
+      const incData = await incRes.json();
+      const countEl = document.getElementById('incident-count');
+      if (countEl) countEl.textContent = String(incData.count || 0);
+      if (!incidentLayer) incidentLayer = L.layerGroup().addTo(map);
+      incidentLayer.clearLayers();
+      for (const inc of incData.incidents || []) {
+        L.marker([inc.lat, inc.lng], {
+          icon: L.divIcon({
+            className: '',
+            html: `<div class="incident-pin">${inc.severity === 'high' ? '🚨' : '🚧'}</div>`,
+            iconSize: [0, 0],
+          }),
+        })
+          .bindPopup(
+            `<div class="popup-box"><h4>${inc.severity === 'high' ? '🚨' : '🚧'} ${escapeHtml(inc.title)}</h4><p>${escapeHtml(inc.desc || inc.road || 'Fintraffic liikennetiedote')}</p></div>`
+          )
+          .addTo(incidentLayer);
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+// 2-Way Dispatcher Push: Son sends a target from map -> Iosif receives banner + Finnish voice!
+window.sendDispatchToIosif = async function sendDispatchToIosif(spotId) {
+  const pin = state.trackPin || '1994';
+  const spot = state.scoredSpots.find((s) => s.id === spotId);
+  if (!spot) return;
+  const note = window.prompt(`Lähetä kohde "${spot.shortName}" Iosifille.\nKirjoita halutessasi lyhyt viesti (tai jätä tyhjäksi):`, spot.waitSpot || '');
+  if (note === null) return;
+  try {
+    await fetch(`/api/dispatch?pin=${encodeURIComponent(pin)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        spotId: spot.id,
+        spotName: spot.shortName,
+        waitSpot: spot.waitSpot || spot.pickupTip || '',
+        note: note || spot.primaryReason || '',
+        lat: spot.lat,
+        lng: spot.lng,
+      }),
+    });
+    alert(`✅ Lähetetty Iosifille: ${spot.shortName}`);
+  } catch {
+    alert('Lähetys epäonnistui.');
+  }
+};
+
+async function pollIncomingDispatch() {
+  if (!state.sharePin) return;
+  try {
+    const res = await fetch(`/api/dispatch?pin=${encodeURIComponent(state.sharePin)}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.active && data.id && data.id !== lastDispatchSeenId) {
+      lastDispatchSeenId = data.id;
+      const banner = document.getElementById('iosif-dispatch-banner');
+      const titleEl = document.getElementById('dispatch-title');
+      const subEl = document.getElementById('dispatch-sub');
+      const navBtn = document.getElementById('dispatch-nav-btn');
+      if (banner && titleEl && subEl && navBtn) {
+        titleEl.textContent = `Aja kohteeseen: ${data.spotName}`;
+        subEl.textContent = [data.note, data.waitSpot].filter(Boolean).join(' · ');
+        if (data.lat != null && data.lng != null) {
+          navBtn.href = googleMapsUrl(data.lat, data.lng);
+        }
+        banner.hidden = false;
+      }
+      if ('speechSynthesis' in window) {
+        const u = new SpeechSynthesisUtterance(`Uusi ehdotus kartalta: aja kohteeseen ${data.spotName}. ${data.note || ''}`);
+        u.lang = 'fi-FI';
+        window.speechSynthesis.speak(u);
+      }
+    }
+  } catch {
+    // ignore
   }
 }
 
@@ -2927,7 +3084,26 @@ async function pollTrackedTaxi() {
       const firstFix = !state.trackedTaxi;
       state.trackedTaxi = data;
       const kmh = data.speedKmh || 0;
-      const ageSec = data.ageSec != null ? data.ageSec : 0;
+      const ageSec = data.ageSec != null ? data.ageSec : Math.max(0, Math.round((Date.now() - (data.ts || Date.now())) / 1000));
+      const dirArrow = compassArrowFromBearing(data.bearing);
+      const battTxt = data.battery != null ? ` · 🔋 ${data.battery}%` : '';
+      const odoTxt = data.odometerKm ? ` · ${data.odometerKm} km` : '';
+
+      // Live reverse geocode -> exact street address!
+      let streetAddr = state.trackedTaxiAddress || '';
+      try {
+        const gRes = await fetch(`/api/reverse-geocode?lat=${data.lat.toFixed(5)}&lng=${data.lng.toFixed(5)}`);
+        if (gRes.ok) {
+          const gJson = await gRes.json();
+          if (gJson.address) {
+            streetAddr = gJson.address;
+            state.trackedTaxiAddress = streetAddr;
+          }
+        }
+      } catch {
+        // ignore
+      }
+
       const mapBtn = document.getElementById('open-track-taxi-btn');
       if (mapBtn) mapBtn.textContent = `🚕 Iosif ${kmh} km/h`;
       const easyBtn = document.getElementById('easy-track-btn');
@@ -2936,7 +3112,7 @@ async function pollTrackedTaxi() {
       if (livePill && livePillText) {
         livePill.hidden = false;
         livePill.classList.add('is-live');
-        livePillText.textContent = `🟢 Iosif LIVE · ${kmh} km/h · ${ageSec < 60 ? `${ageSec} s sitten` : `${Math.round(ageSec / 60)} min sitten`} · Keskitä`;
+        livePillText.textContent = `🟢 Iosif ${kmh} km/h ${dirArrow}${streetAddr ? ` · ${streetAddr}` : ''}${battTxt}${odoTxt}`;
       }
 
       // Dedicated high-visibility yellow taxi marker (never overwritten by your own PC GPS!)
@@ -2946,12 +3122,12 @@ async function pollTrackedTaxi() {
           zIndexOffset: 1200,
           icon: L.divIcon({
             className: '',
-            html: `<div class="iosif-taxi-marker">🚕 Iosif · ${kmh} km/h</div>`,
+            html: `<div class="iosif-taxi-marker">🚕 Iosif · ${kmh} km/h ${dirArrow}</div>`,
             iconSize: [0, 0],
           }),
         })
           .bindPopup(
-            `<div class="popup-box"><h4>🚕 Iosifin taksi (LIVE)</h4><p>Nopeus: <strong>${kmh} km/h</strong><br/>Päivitetty: ${ageSec} s sitten</p></div>`
+            `<div class="popup-box"><h4>🚕 Iosifin taksi (LIVE)</h4><p><strong>${escapeHtml(streetAddr || 'Sijainti aktiivinen')}</strong><br/>Nopeus: <strong>${kmh} km/h</strong> ${dirArrow}<br/>Vuoro: ${data.odometerKm || 0} km${battTxt}<br/>Päivitetty: ${ageSec} s sitten</p></div>`
           )
           .addTo(map);
 
@@ -3108,6 +3284,9 @@ if (state.trackPin) {
   pollTrackedTaxi();
 }
 setInterval(pollTrackedTaxi, 5 * 1000);
+setInterval(pollIncomingDispatch, 6 * 1000);
+refreshSpaceAndRoadApis();
+setInterval(refreshSpaceAndRoadApis, 3 * 60 * 1000);
 
 // Auto-detect new deployments so Iosif ALWAYS gets updates automatically without pressing F5!
 let knownServerVersion = null;
