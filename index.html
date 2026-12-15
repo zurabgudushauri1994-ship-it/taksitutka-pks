@@ -1,0 +1,806 @@
+<!DOCTYPE html>
+<html lang="fi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Taksitutka" />
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <link rel="apple-touch-icon" href="icon.svg" />
+  <link rel="manifest" href="manifest.json" />
+  <title>Taksitutka — Helsinki • Espoo • Vantaa</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Full-Bleed Map Canvas -->
+    <div id="map"></div>
+
+    <!-- Floating Apple-Style Top Pill Bar -->
+    <header class="floating-topbar glass">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <h1>Taksitutka</h1>
+      </div>
+
+      <!-- iOS Segmented Control: Vehicle Class (XL 5-8 hlö vs Normaali) -->
+      <div class="ios-segmented" id="vehicle-filter" role="group" aria-label="Autoluokka">
+        <button class="seg-btn active" data-vehicle="xl">🚐 Iso XL (8 hlö)</button>
+        <button class="seg-btn" data-vehicle="standard">🚗 1–4 hlö</button>
+      </div>
+
+      <!-- iOS Segmented Control: Platform -->
+      <div class="ios-segmented" id="platform-filter" role="group" aria-label="Sovellus">
+        <button class="seg-btn active" data-platform="all">Kaikki</button>
+        <button class="seg-btn" data-platform="fixutaxi">FixuTaxi</button>
+        <button class="seg-btn" data-platform="bolt">Bolt</button>
+        <button class="seg-btn" data-platform="uber">Uber</button>
+      </div>
+
+      <div class="topbar-right">
+        <div class="weather-chip" id="weather-pill" title="Reaaliaikainen sää">
+          <span id="weather-icon">☁️</span>
+          <span id="weather-temp">--°C</span>
+          <span class="weather-sep">·</span>
+          <span id="weather-boost" class="weather-boost">--</span>
+        </div>
+
+        <button class="pill-action glass-pill" id="open-track-taxi-btn" title="Seuraa isäsi taksia livenä PIN-koodilla (Traccar / OwnTracks)">
+          🚕 Seuraa
+        </button>
+
+        <button class="pill-action glass-pill" id="open-waze-live-btn" title="Katso Wazen live-puhelin-GPS-ruuhkakartta">
+          🚗 Ruuhkat
+        </button>
+
+        <button class="pill-action glass-pill" id="open-easy-mode-btn" title="Helppo, isonappinen puhelinnäkymä">
+          Helppo näkymä
+        </button>
+
+        <button class="pill-action accent-pill" id="start-shift-btn" title="Käynnistä automaattinen GPS-seuranta, puheopastus ja näytön päälläpito">
+          Aloita vuoro
+        </button>
+
+        <button class="pill-action glass-pill" id="driver-mode-btn" title="Avaa yksinkertainen ajotila (D)">
+          Ajotila
+        </button>
+
+        <button class="circle-btn" id="speak-btn" title="Lue suositus ääneen (S)">🔊</button>
+        <button class="circle-btn" id="auto-alert-btn" title="Automaattinen äänihälytys">
+          <span id="auto-alert-label">🔔</span>
+        </button>
+        <button class="circle-btn" id="gps-btn" title="Käytä omaa sijaintia">
+          <span id="gps-label">📍</span>
+        </button>
+        <button class="circle-btn" id="refresh-btn" title="Päivitä tiedot (R)">
+          <span id="clock-display" class="clock-mini">↻</span>
+        </button>
+        <button class="circle-btn" id="info-btn" title="Tietoa">i</button>
+      </div>
+    </header>
+
+    <!-- Proactive Apple-Style Co-Pilot Suggestion Toast -->
+    <div class="copilot-toast glass" id="copilot-toast" hidden>
+      <div class="copilot-dot"></div>
+      <div class="copilot-body">
+        <div class="copilot-title" id="copilot-title">Älykäs opastus</div>
+        <div class="copilot-sub" id="copilot-sub">Haetaan parasta kohdetta sijainnistasi...</div>
+      </div>
+      <a class="apple-btn primary copilot-nav" id="copilot-nav" href="#" target="_blank" rel="noopener">Navigoi</a>
+      <button class="copilot-close" id="copilot-dismiss" aria-label="Ohita">✕</button>
+    </div>
+
+    <!-- Floating Bottom-Left Map Controls (City, Time, Apple Maps Layers Popover) -->
+    <div class="map-controls-bottom">
+      <div class="glass control-pill" id="city-filter" role="group" aria-label="Kaupunki">
+        <button class="ctrl-btn active" data-city="all">Koko PKS</button>
+        <button class="ctrl-btn" data-city="Helsinki">Helsinki</button>
+        <button class="ctrl-btn" data-city="Espoo">Espoo</button>
+        <button class="ctrl-btn" data-city="Vantaa">Vantaa</button>
+      </div>
+
+      <div class="glass control-pill" id="time-quick-bar" role="group" aria-label="Ennuste">
+        <button class="ctrl-btn active" data-offset="0">Nyt</button>
+        <button class="ctrl-btn" data-offset="1">+1 h</button>
+        <button class="ctrl-btn" data-offset="2">+2 h</button>
+        <button class="ctrl-btn" data-offset="3">+3 h</button>
+      </div>
+
+      <!-- Apple Maps style Layers Button & Popover -->
+      <div class="layers-wrapper">
+        <button class="glass layers-trigger" id="layers-trigger" aria-expanded="false">
+          Tasot
+        </button>
+        <div class="glass layers-popover" id="layers-popover" hidden>
+          <div class="popover-title">Karttanäkymä &amp; God's Eye</div>
+          <label class="layer-row">
+            <span>Satelliittikartta</span>
+            <input type="checkbox" class="ios-switch" id="toggle-satellite" />
+          </label>
+          <label class="layer-row">
+            <span>Live-sadetutka</span>
+            <input type="checkbox" class="ios-switch" id="toggle-radar-tiles" />
+          </label>
+          <label class="layer-row">
+            <span>Taksiruuhka (arvio)</span>
+            <input type="checkbox" class="ios-switch" id="toggle-crowding" />
+          </label>
+          <label class="layer-row" title="Lähettää täysin anonyymin 1 km sijainnin kuskiverkostolle (ei nimiä)">
+            <span>Anonyymi verkosto (<span id="net-online-count">0</span>)</span>
+            <input type="checkbox" class="ios-switch" id="toggle-anon-network" />
+          </label>
+          <label class="layer-row">
+            <span>Liikennevirta (<span id="lam-count">0</span>)</span>
+            <input type="checkbox" class="ios-switch" id="toggle-lam" />
+          </label>
+          <label class="layer-row">
+            <span>Live-bussit &amp; ratikat (<span id="hsl-live-count">0</span>)</span>
+            <input type="checkbox" class="ios-switch" id="toggle-hsl-live" />
+          </label>
+          <div class="popover-sep"></div>
+          <label class="layer-row">
+            <span>Lentotutka (<span id="plane-count">0</span>)</span>
+            <input type="checkbox" class="ios-switch" id="toggle-planes" checked />
+          </label>
+          <label class="layer-row">
+            <span>Laivat (<span id="ship-count">0</span>)</span>
+            <input type="checkbox" class="ios-switch" id="toggle-ships" checked />
+          </label>
+          <label class="layer-row">
+            <span>HSL myöhässä (<span id="hsl-count">0</span>)</span>
+            <input type="checkbox" class="ios-switch" id="toggle-hsl" checked />
+          </label>
+          <label class="layer-row">
+            <span>Tiekamerat (<span id="camera-count">0</span>)</span>
+            <input type="checkbox" class="ios-switch" id="toggle-cameras" />
+          </label>
+          <label class="layer-row">
+            <span>Aura-autot (<span id="plow-count">0</span>)</span>
+            <input type="checkbox" class="ios-switch" id="toggle-plows" />
+          </label>
+          <label class="layer-row">
+            <span>Pikalaturit (<span id="pitstop-count">7</span>)</span>
+            <input type="checkbox" class="ios-switch" id="toggle-pitstops" />
+          </label>
+          <label class="layer-row">
+            <span>Tapahtumat (<span id="event-count">0</span>)</span>
+            <input type="checkbox" class="ios-switch" id="toggle-events" />
+          </label>
+          <label class="layer-row">
+            <span>Liikennehäiriöt (<span id="traffic-count">0</span>)</span>
+            <input type="checkbox" class="ios-switch" id="toggle-traffic" checked />
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <!-- Floating Apple Maps-Style Right Glass Panel -->
+    <aside class="floating-sidebar glass">
+      <!-- Subtle Urgent Alert Banner (only shown when active) -->
+      <div class="alert-strip" id="alpha-banner" hidden></div>
+
+      <!-- Clean #1 Recommendation Card -->
+      <div class="hero-card" id="hero-recommendation">
+        <div class="hero-top">
+          <span class="hero-kicker" id="hero-kicker">Paras kohde nyt</span>
+          <span class="hero-pill" id="hero-tier">Huippu</span>
+        </div>
+
+        <h2 id="hero-title">Haetaan kohdetta...</h2>
+
+        <div class="hero-subline">
+          <span id="hero-meta">Pääkaupunkiseutu</span>
+          <span class="eur-tag" id="hero-eur">~-- €/h</span>
+        </div>
+
+        <div class="hero-metrics">
+          <span class="trend-pill" id="hero-trend">Vakaa</span>
+          <span class="crowd-pill" id="hero-crowding">Vähän takseja</span>
+          <span class="conf-text" id="hero-wait">Odotus ~-- min</span>
+          <span class="conf-text" id="hero-conf" hidden></span>
+          <span class="coords-hidden" id="hero-coords" hidden></span>
+        </div>
+
+        <p class="hero-reason" id="hero-reason">Analysoidaan reaaliaikaista kysyntää...</p>
+
+        <!-- 1-Tap Queue Report for #1 Zone -->
+        <div class="queue-report-row" id="hero-queue-row">
+          <span class="muted-label">Jonotilanne:</span>
+          <button class="q-btn" data-q="fast" title="Jono liikkuu nopeasti">🟢 Nopea</button>
+          <button class="q-btn" data-q="normal" title="Normaali odotus">🟡 Norm.</button>
+          <button class="q-btn" data-q="long" title="Pitkä jono">🔴 Pitkä</button>
+        </div>
+
+        <div class="sparkline-row" id="hero-sparkline" title="Seuraavat 6 tuntia"></div>
+
+        <div class="hero-app-row">
+          <span class="muted-label">Suositeltu:</span>
+          <div class="hero-platforms" id="hero-platforms"></div>
+        </div>
+
+        <div class="hero-actions">
+          <a class="apple-btn primary" id="hero-gmaps" href="#" target="_blank" rel="noopener">Navigoi</a>
+          <a class="apple-btn secondary" id="hero-waze" href="#" target="_blank" rel="noopener">Waze</a>
+        </div>
+      </div>
+
+      <!-- Clean 3-Tab iOS Segmented Control -->
+      <div class="ios-segmented sidebar-tabs" role="tablist">
+        <button class="tab-btn active" data-tab="hotspots">Alueet</button>
+        <button class="tab-btn" data-tab="radar">Tutka</button>
+        <button class="tab-btn" data-tab="cameras">Kamerat</button>
+      </div>
+
+      <!-- Tab 1: Areas -->
+      <div class="tab-panel active" id="tab-hotspots">
+        <div class="search-sort-row">
+          <input type="search" id="spot-search" placeholder="Hae aluetta..." aria-label="Hae aluetta" />
+          <select id="sort-select" aria-label="Järjestys">
+            <option value="copilot">Älykäs opastus</option>
+            <option value="score">Korkein kysyntä</option>
+            <option value="eur">€/h</option>
+            <option value="value">Tuotto / km</option>
+          </select>
+        </div>
+        <div class="hotspot-list" id="hotspot-list"></div>
+      </div>
+
+      <!-- Tab 2: Live Intelligence & Sensors -->
+      <div class="tab-panel" id="tab-radar">
+        <!-- Compact Live Status Summary -->
+        <div class="inset-group">
+          <div class="group-header">
+            <h3>Tilannekuva</h3>
+            <span class="route-pill" id="ops-route-status">Väylät sujuvat</span>
+          </div>
+          <p class="strategy-text" id="shift-strategy-text">Lasketaan vuorostrategiaa...</p>
+          <div class="sensor-dots-row" id="sensor-strip">
+            <span class="mini-stat" id="sens-fmi">FMI <b>--</b></span>
+            <span class="mini-stat" id="sens-adsb">Lennot <b>--</b></span>
+            <span class="mini-stat" id="sens-hsl">HSL <b>--</b></span>
+            <span class="mini-stat" id="sens-plow">Aura <b>--</b></span>
+            <span class="mini-stat" id="sens-ais" hidden><b>--</b></span>
+            <span class="mini-stat" id="sens-rail" hidden><b>--</b></span>
+            <span class="mini-stat" id="sens-lam" hidden><b>--</b></span>
+            <span class="mini-stat" id="sens-cams" hidden><b>--</b></span>
+          </div>
+        </div>
+
+        <div class="inset-group">
+          <div class="group-header">
+            <h3>Kvantitatiivinen 90 min ennuste</h3>
+            <span class="muted-label">Odotusarvo €/h</span>
+          </div>
+          <div class="quant-chain-box" id="quant-chain-box">Lasketaan optimaalista ajoketjua...</div>
+          <div class="quant-matrix" id="quant-matrix"></div>
+        </div>
+
+        <div class="inset-group">
+          <div class="group-header">
+            <h3>Ennakkohälytykset</h3>
+          </div>
+          <div class="alpha-list" id="alpha-list"></div>
+        </div>
+
+        <div class="inset-group">
+          <div class="group-header">
+            <h3>Lentoasema T2 · Kannattavuus</h3>
+            <button class="text-link-btn" id="finavia-key-btn">Finavia API</button>
+          </div>
+          <div class="airport-verdict" id="airport-verdict"></div>
+          <div class="simple-list" id="flight-capacity-list"></div>
+        </div>
+
+        <div class="inset-group">
+          <div class="group-header">
+            <h3>Vuorovertailu (9 h arvioitu kate)</h3>
+          </div>
+          <div class="shift-table" id="shift-comparison"></div>
+        </div>
+
+        <div class="inset-group">
+          <div class="group-header">
+            <h3>Jäähallit &amp; keikat</h3>
+          </div>
+          <div class="simple-list" id="arenas-list"></div>
+        </div>
+
+        <div class="inset-group">
+          <div class="group-header">
+            <h3>Väylien nopeus nyt</h3>
+          </div>
+          <div class="speed-grid" id="speed-grid"></div>
+        </div>
+
+        <div class="inset-group">
+          <div class="group-header">
+            <h3>Sade-ennuste (2 h)</h3>
+          </div>
+          <div class="rain-bars" id="rain-bars"></div>
+        </div>
+
+        <div class="inset-group">
+          <div class="group-header">
+            <h3>🧊 Tiesää &amp; kitka (Asfaltti Live)</h3>
+            <span class="muted-label" id="road-weather-summary">Fintraffic</span>
+          </div>
+          <div class="simple-list" id="road-weather-list">
+            <div class="empty-msg">Haetaan tienpinnan kitkaa...</div>
+          </div>
+        </div>
+
+        <div class="inset-group">
+          <div class="group-header">
+            <h3>🚨 HSL Viralliset häiriötiedotteet</h3>
+          </div>
+          <div class="simple-list" id="hsl-official-alerts-list">
+            <div class="empty-msg">Haetaan HSL-tiedotteita...</div>
+          </div>
+        </div>
+
+        <div class="inset-group">
+          <div class="group-header">
+            <h3>⛽ Tankkaus &amp; ⚡ Sähkö (PKS)</h3>
+            <div class="ios-segmented" id="fuel-type-toggle" style="padding:2px;">
+              <button class="seg-btn active" data-fuel="diesel" style="padding:3px 8px;font-size:11px;">Diesel</button>
+              <button class="seg-btn" data-fuel="p95" style="padding:3px 8px;font-size:11px;">95E10</button>
+              <button class="seg-btn" data-fuel="ev" style="padding:3px 8px;font-size:11px;">⚡ Sähkö</button>
+            </div>
+          </div>
+          <div class="trigger-item" id="spot-price-row" style="border-bottom:1px solid var(--hairline);margin-bottom:6px;" hidden>
+            <div><strong>⚡ Pörssisähkö nyt</strong><span class="trigger-sub" id="spot-price-sub">spot-hinta.fi (sis. ALV)</span></div>
+            <span class="trigger-time" id="spot-price-val">-- snt/kWh</span>
+          </div>
+          <div class="simple-list" id="fuel-prices-list">
+            <div class="empty-msg">Haetaan Polttoaine.net hintoja...</div>
+          </div>
+        </div>
+
+        <div class="inset-group">
+          <div class="group-header">
+            <h3>Junat &amp; satamat</h3>
+          </div>
+          <div class="simple-list" id="trains-list"></div>
+          <div class="divider-line"></div>
+          <div class="simple-list" id="ports-list"></div>
+        </div>
+
+        <!-- Hidden wire container for JS compatibility -->
+        <div id="intel-wire" hidden></div>
+      </div>
+
+      <!-- Tab 3: Road Cameras -->
+      <div class="tab-panel" id="tab-cameras">
+        <div class="inset-group">
+          <div class="group-header">
+            <h3>Live-tiekamerat</h3>
+            <div style="display:flex;align-items:center;gap:10px;">
+              <span class="muted-label" id="cam-summary">Fintraffic</span>
+              <button class="text-link-btn" id="open-cam-wall-btn">Kameraseinä (9)</button>
+            </div>
+          </div>
+          <div class="cam-filter-row" id="cam-filter-row">
+            <button class="cam-filter-btn active" data-camfilter="all">Tärkeimmät</button>
+            <button class="cam-filter-btn" data-camfilter="vantaa">Vantaa</button>
+            <button class="cam-filter-btn" data-camfilter="espoo">Espoo</button>
+            <button class="cam-filter-btn" data-camfilter="helsinki">Helsinki</button>
+          </div>
+          <div class="camera-grid" id="camera-grid"></div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Senior-Friendly / Simple Phone App View (Default on launch!) -->
+  <div class="easy-app" id="easy-app">
+    <div class="easy-header">
+      <div class="easy-brand">
+        <span class="brand-dot"></span>
+        <span>Taksitutka</span>
+      </div>
+      <div class="easy-header-right">
+        <span class="easy-weather" id="easy-weather">--°C</span>
+        <button class="easy-map-switch" id="theme-toggle-btn" title="Vaihda päivä- tai yötila (auringonpaiste / pimeä)">☀️</button>
+        <button class="easy-map-switch" id="easy-to-map-btn">🗺️ Kartta</button>
+      </div>
+    </div>
+
+    <div class="easy-scroll">
+      <!-- Apple Dynamic Island Live Telemetry Pill -->
+      <div class="dynamic-island" id="dynamic-island">
+        <span class="di-pulse"></span>
+        <span class="di-text" id="di-text">Tutka aktiivinen · Skannataan Helsinki, Espoo &amp; Vantaa...</span>
+      </div>
+
+      <!-- 1 Big Start Shift Button -->
+      <button class="easy-shift-btn" id="easy-shift-btn">
+        ▶ Aloita vuoro (GPS &amp; puhe päälle)
+      </button>
+
+      <!-- Big Clear Vehicle Class Toggle (Default: Iso auto / XL 5-8 hlö) -->
+      <div class="easy-vehicle-row" id="easy-vehicle-filter" role="group" aria-label="Autoluokka">
+        <button class="easy-veh-btn active" data-vehicle="xl">🚐 Iso auto / XL (5–8 hlö)</button>
+        <button class="easy-veh-btn" data-vehicle="standard">🚗 Normaali (1–4 hlö)</button>
+      </div>
+
+      <!-- Big Clear App Filter -->
+      <div class="easy-platform-row" id="easy-platform-filter">
+        <button class="easy-plat-btn active" data-platform="all">Kaikki</button>
+        <button class="easy-plat-btn" data-platform="fixutaxi">FixuTaxi</button>
+        <button class="easy-plat-btn" data-platform="bolt">Bolt</button>
+        <button class="easy-plat-btn" data-platform="uber">Uber</button>
+      </div>
+
+      <!-- Big Clear City Selector (Choose Helsinki / Espoo / Vantaa / Koko PKS!) -->
+      <div class="easy-platform-row" id="easy-city-filter" role="group" aria-label="Valitse kaupunki">
+        <button class="easy-plat-btn active" data-city="all">Koko PKS</button>
+        <button class="easy-plat-btn" data-city="Helsinki">Helsinki</button>
+        <button class="easy-plat-btn" data-city="Espoo">Espoo</button>
+        <button class="easy-plat-btn" data-city="Vantaa">Vantaa</button>
+      </div>
+
+      <!-- Urgent Plain-Finnish Notice (only if active) -->
+      <div class="easy-alert-box" id="easy-alert-box" hidden></div>
+
+      <!-- Giant #1 Recommendation Card with Ambient Aura & Apple Fitness Earnings Ring -->
+      <div class="easy-hero-card" id="easy-hero-card">
+        <div class="easy-hero-top-flex">
+          <div class="easy-hero-left">
+            <div class="easy-kicker" id="easy-kicker">PARAS PAIKKA NYT</div>
+            <h2 class="easy-dest" id="easy-dest">Haetaan parasta paikkaa...</h2>
+            <div class="easy-city-line" id="easy-city-line">Helsinki • Espoo • Vantaa</div>
+          </div>
+          <!-- Apple Fitness-Style SVG Kate €/h Gauge -->
+          <div class="earnings-ring-wrap" title="Arvioitu nettokate €/h">
+            <svg class="earnings-ring" viewBox="0 0 88 88" aria-hidden="true">
+              <circle class="ring-track" cx="44" cy="44" r="36" />
+              <circle class="ring-fill" id="easy-ring-fill" cx="44" cy="44" r="36" stroke-dasharray="226.2" stroke-dashoffset="90" />
+            </svg>
+            <div class="ring-center">
+              <strong id="easy-eur">-- €</strong>
+              <span>/ tunti</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="easy-wait-spot-box" id="easy-wait-spot-box">
+          <span class="easy-wait-spot-lbl">🅿️ Aja odottamaan tähän:</span>
+          <strong class="easy-wait-spot-val" id="easy-wait-spot">Haetaan tarkkaa osoitetta...</strong>
+        </div>
+
+        <div class="easy-stats-row">
+          <div class="easy-stat">
+            <span class="easy-stat-lbl">Odotusaika</span>
+            <strong class="easy-stat-val" id="easy-wait">~-- min</strong>
+          </div>
+          <div class="easy-stat">
+            <span class="easy-stat-lbl">Muut taksit</span>
+            <strong class="easy-stat-val" id="easy-crowd">--</strong>
+          </div>
+          <div class="easy-stat">
+            <span class="easy-stat-lbl">90 min ennuste</span>
+            <strong class="easy-stat-val blue" id="easy-90m">~-- €</strong>
+          </div>
+        </div>
+
+        <p class="easy-reason" id="easy-reason">Haetaan säätä, lentoja, junia ja liikennettä...</p>
+
+        <div class="easy-app-pill">
+          <span>Avaa sovellus:</span>
+          <strong id="easy-best-app">Bolt</strong>
+        </div>
+
+        <div class="easy-big-actions">
+          <a class="easy-btn-primary" id="easy-gmaps" href="#" target="_blank" rel="noopener">🧭 Aloita navigointi</a>
+          <button class="easy-btn-secondary" id="easy-speak-btn">🔊 Lue ääneen</button>
+        </div>
+
+        <!-- 1-Tap Queue Report right on Easy Home Card -->
+        <div class="easy-queue-bar" id="easy-queue-bar">
+          <span class="muted-label">Jonotilanne täällä:</span>
+          <button class="q-btn" data-q="fast">🟢 Nopea</button>
+          <button class="q-btn" data-q="normal">🟡 Norm.</button>
+          <button class="q-btn" data-q="long">🔴 Pitkä jono</button>
+        </div>
+
+        <div class="easy-sub-actions">
+          <a class="easy-text-link" id="easy-waze" href="#" target="_blank" rel="noopener">Avaa Wazessa →</a>
+          <button class="easy-text-link" id="easy-details-btn">Tarkka erittely →</button>
+          <button class="easy-text-link" id="easy-open-map-target">Kartalle →</button>
+        </div>
+      </div>
+
+      <!-- Live HSL Bus/Tram Delay Action Card (Shows exact area to drive to when buses are late!) -->
+      <div class="bus-delay-card" id="bus-delay-card" hidden>
+        <div class="bus-delay-top">
+          <span class="bus-delay-badge">🚌 BUSSIT MYÖHÄSSÄ NYT</span>
+          <span class="bus-delay-count" id="bus-delay-count">0 vuoroa</span>
+        </div>
+        <h3 class="bus-delay-title" id="bus-delay-title">Aja alueelle...</h3>
+        <p class="bus-delay-detail" id="bus-delay-detail">Pysäkeillä mahdollisesti taksia tilaavia matkustajia.</p>
+        <div class="bus-delay-actions">
+          <a class="apple-btn primary" id="bus-delay-nav" href="#" target="_blank" rel="noopener">🧭 Navigoi alueelle</a>
+          <button class="apple-btn secondary" id="bus-delay-map" type="button">Näytä kartalla</button>
+        </div>
+      </div>
+
+      <!-- Apple Weather-Style 2x2 Live Intel Bento Tiles (Color-Coded Glass Badges) -->
+      <div class="easy-section-title">Live-tilanne nyt (napauta nähdäksesi lisää)</div>
+      <div class="bento-grid">
+        <button class="bento-tile bento-blue" id="bento-airport" type="button">
+          <div class="bento-head">
+            <span class="bento-title-wrap"><i class="bento-ico ico-blue">✈️</i> Lentoasema T2</span>
+            <span class="bento-arrow">›</span>
+          </div>
+          <div class="bento-main" id="bento-airport-main">Ladataan...</div>
+          <div class="bento-sub" id="bento-airport-sub">Jonotusaika &amp; lennot</div>
+        </button>
+
+        <button class="bento-tile bento-green" id="bento-traffic" type="button">
+          <div class="bento-head">
+            <span class="bento-title-wrap"><i class="bento-ico ico-green">🚦</i> Väylät &amp; kamerat</span>
+            <span class="bento-arrow">›</span>
+          </div>
+          <div class="bento-main" id="bento-traffic-main">Ladataan...</div>
+          <div class="bento-sub" id="bento-traffic-sub">Live nopeusanturit</div>
+        </button>
+
+        <button class="bento-tile bento-purple" id="bento-peaks" type="button">
+          <div class="bento-head">
+            <span class="bento-title-wrap"><i class="bento-ico ico-purple">📈</i> 90 min ennuste</span>
+            <span class="bento-arrow">›</span>
+          </div>
+          <div class="bento-main" id="bento-peaks-main">Ladataan...</div>
+          <div class="bento-sub" id="bento-peaks-sub">Kvantitatiivinen ajoketju</div>
+        </button>
+
+        <button class="bento-tile bento-amber" id="bento-shift" type="button">
+          <div class="bento-head">
+            <span class="bento-title-wrap"><i class="bento-ico ico-amber">⏱️</i> Paras työvuoro</span>
+            <span class="bento-arrow">›</span>
+          </div>
+          <div class="bento-main" id="bento-shift-main">Ladataan...</div>
+          <div class="bento-sub" id="bento-shift-sub">9 h arvioitu nettokate</div>
+        </button>
+      </div>
+
+      <!-- Live Cheapest Fuel Strip on Easy Home Screen (City-Aware Diesel & 95E10) -->
+      <div class="bento-tile" id="bento-fuel" style="width:100%;">
+        <div class="bento-head">
+          <span class="bento-title-wrap"><i class="bento-ico ico-amber">⛽</i> <span id="bento-fuel-title">Halvin tankkaus nyt (PKS)</span></span>
+          <span class="bento-arrow">›</span>
+        </div>
+        <div class="bento-main" id="bento-fuel-main">Haetaan Diesel &amp; 95E10 hintoja...</div>
+        <div class="bento-sub" id="bento-fuel-sub">Helsinki · Espoo · Vantaa (Polttoaine.net)</div>
+      </div>
+
+      <!-- Interactive Radar Preview Banner (Opens Full Map in 1 Tap) -->
+      <button class="radar-banner-card" id="easy-radar-banner" type="button">
+        <div class="radar-sweep-orb" aria-hidden="true">
+          <div class="radar-sweep-line"></div>
+          <div class="radar-blip blip-1"></div>
+          <div class="radar-blip blip-2"></div>
+          <div class="radar-blip blip-3"></div>
+        </div>
+        <div class="radar-banner-text">
+          <strong>Avaa elävä PKS-karttatutka</strong>
+          <span id="easy-radar-banner-sub">Lämpökartta · 65 tiekameraa · 59 nopeusanturia · live-lennot</span>
+        </div>
+        <span class="bento-arrow" style="font-size:24px;">›</span>
+      </button>
+
+      <!-- 3 Simple Backup Places -->
+      <div class="easy-section-title">Muut hyvät paikat nyt</div>
+      <div class="easy-backups" id="easy-backups"></div>
+    </div>
+
+    <!-- Native-Style Bottom Tab Bar -->
+    <nav class="easy-tabbar" aria-label="Sovellusvalikko">
+      <button class="easy-tab active" data-easy-nav="home">
+        <span>🏠</span>
+        <small>Suositus</small>
+      </button>
+      <button class="easy-tab" data-easy-nav="map">
+        <span>🗺️</span>
+        <small>Kartta</small>
+      </button>
+      <button class="easy-tab" data-easy-nav="waze">
+        <span>🚗</span>
+        <small>Ruuhkat</small>
+      </button>
+      <button class="easy-tab" data-easy-nav="cameras">
+        <span>📷</span>
+        <small>Kamerat</small>
+      </button>
+      <button class="easy-tab" data-easy-nav="shifts">
+        <span>⏱️</span>
+        <small>Vuorot</small>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Apple CarPlay–Style Driver Mode -->
+  <div class="driver-overlay" id="driver-overlay" hidden>
+    <div class="driver-top">
+      <div class="driver-brand">Taksitutka <span>Ajotila</span></div>
+      <div class="driver-top-right">
+        <span class="driver-weather" id="driver-weather">--°C</span>
+        <button class="apple-btn secondary" id="exit-driver-mode">Valmis</button>
+      </div>
+    </div>
+
+    <div class="driver-alert-strip" id="driver-alert-strip" hidden></div>
+
+    <div class="driver-main-card">
+      <div class="driver-kicker">PARAS KOHDE NYT</div>
+      <div class="driver-dest" id="driver-dest">Ladataan...</div>
+      <div class="driver-sub" id="driver-sub">Pääkaupunkiseutu</div>
+      <div class="driver-reason" id="driver-reason">...</div>
+
+      <div class="driver-app-row">
+        <span>Avaa sovellus</span>
+        <strong id="driver-best-app">Bolt</strong>
+      </div>
+
+      <div class="driver-big-buttons">
+        <a class="big-action primary" id="driver-gmaps" href="#" target="_blank" rel="noopener">Aloita navigointi</a>
+        <a class="big-action secondary" id="driver-waze" href="#" target="_blank" rel="noopener">Waze</a>
+        <button class="big-action secondary" id="driver-speak">Lue ääneen</button>
+      </div>
+    </div>
+
+    <div class="driver-backups">
+      <div class="backup-label">Vaihtoehdot</div>
+      <div class="backup-grid" id="driver-backups"></div>
+    </div>
+  </div>
+
+  <!-- Area Deep-Dive Breakdown Sheet (Transparent Kate €/h + All Signals + Queue Report) -->
+  <div class="modal-backdrop" id="area-detail-modal" hidden>
+    <div class="modal-card glass detail-sheet-card">
+      <div class="modal-head">
+        <div>
+          <h2 id="detail-title">Alueen analyysi</h2>
+          <p class="muted-label" id="detail-sub">Helsinki</p>
+        </div>
+        <button class="close-btn" id="close-detail-modal" aria-label="Sulje">✕</button>
+      </div>
+      <div class="detail-sheet-body" id="detail-body"></div>
+    </div>
+  </div>
+
+  <!-- Private PIN-Protected Live Taxi Tracker Sheet (Traccar / OwnTracks) -->
+  <div class="modal-backdrop" id="track-taxi-modal" hidden>
+    <div class="modal-card glass">
+      <div class="modal-head">
+        <h2>🚕 Seuraa isän taksia (PIN-suojattu)</h2>
+        <button class="close-btn" id="close-track-taxi" aria-label="Sulje">✕</button>
+      </div>
+      <div class="modal-body">
+        <p>Syötä yhteinen salainen PIN-koodi (väh. 4 merkkiä). Kun isäsi puhelimessa on ilmainen <strong>Traccar Client</strong> -sovellus päällä, hänen taksinsa liikkuu livenä tällä kartalla!</p>
+        <input class="modal-input" id="track-pin-input" type="text" placeholder="Salainen PIN (esim. 739152)" />
+        <div class="detail-signal-item" id="traccar-url-box" style="word-break:break-all;font-size:12px;">
+          Traccar-palvelimen osoite isän puhelimeen ilmestyy tähän kun syötät PIN-koodin.
+        </div>
+        <div class="hero-actions">
+          <button class="apple-btn primary" id="save-track-pin-btn">Käynnistä seuranta</button>
+          <button class="apple-btn secondary" id="stop-track-pin-btn">Lopeta</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Info Sheet -->
+  <div class="modal-backdrop" id="info-modal" hidden>
+    <div class="modal-card glass">
+      <div class="modal-head">
+        <h2>Taksitutka PKS</h2>
+        <button class="close-btn" id="close-modal" aria-label="Sulje">✕</button>
+      </div>
+      <div class="modal-body">
+        <p>Taksitutka yhdistää reaaliaikaiset avoimet datalähteet selkeäksi ajo-oppaaksi Helsingin, Espoon ja Vantaan alueella.</p>
+        <ul>
+          <li><strong>Lentotutka &amp; Finavia:</strong> Helsinki-Vantaalle laskeutuvat koneet ja matkustaja-arviot.</li>
+          <li><strong>Jäähallit &amp; tapahtumat:</strong> HIFK (Nordis), Kiekko-Espoo (Metro Areena) sekä konsertit.</li>
+          <li><strong>Liikenne &amp; kamerat:</strong> Fintrafficin 60+ live-tiekameraa, väylien ajonopeudet, aura-autot ja HSL-myöhästymiset.</li>
+          <li><strong>Sää &amp; varoitukset:</strong> Ilmatieteen laitoksen (FMI) varoitukset ja 15 min sadetutka.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- Finavia API Key Sheet -->
+  <div class="modal-backdrop" id="finavia-modal" hidden>
+    <div class="modal-card glass">
+      <div class="modal-head">
+        <h2>Finavia API</h2>
+        <button class="close-btn" id="close-finavia-modal" aria-label="Sulje">✕</button>
+      </div>
+      <div class="modal-body">
+        <p>Syötä valinnainen Finavia Public Flights API -avain saadaksesi virallisen 6 tunnin saapumistaulun ja matkalaukkuhihnat.</p>
+        <input class="modal-input" id="finavia-id-input" type="text" placeholder="app_id" />
+        <input class="modal-input" id="finavia-key-input" type="password" placeholder="app_key" />
+        <div class="hero-actions">
+          <button class="apple-btn primary" id="save-finavia-btn">Tallenna</button>
+          <button class="apple-btn secondary" id="clear-finavia-btn">Tyhjennä</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Waze Live Crowd-GPS Street Traffic Map Sheet -->
+  <div class="modal-backdrop" id="waze-live-modal" hidden>
+    <div class="modal-card glass waze-live-card">
+      <div class="modal-head">
+        <div>
+          <h2>🚗 Live-katuruuhkat (Waze GPS-data)</h2>
+          <p class="muted-label">Reaaliaikainen puhelin-GPS-ruuhkakartta, kolarit ja tietyöt (Helsinki · Espoo · Vantaa)</p>
+        </div>
+        <button class="close-btn" id="close-waze-live" aria-label="Sulje">✕</button>
+      </div>
+      <div class="waze-frame-wrap">
+        <iframe
+          id="waze-live-iframe"
+          title="Waze Live-liikennekartta PKS"
+          src="about:blank"
+          allowfullscreen
+        ></iframe>
+      </div>
+    </div>
+  </div>
+
+  <!-- Full-Screen 3x3 Live Surveillance Camera Wall -->
+  <div class="modal-backdrop" id="cam-wall-modal" hidden>
+    <div class="modal-card glass cam-wall-card">
+      <div class="modal-head">
+        <div>
+          <h2>Live-kameraseinä · PKS</h2>
+          <p class="muted-label" id="cam-wall-sub">9 aktiivista tiekameraa · päivittyy automaattisesti 60 s välein</p>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button class="apple-btn secondary" id="refresh-cam-wall-btn" style="padding:6px 12px;font-size:12px;">Päivitä kuvat</button>
+          <button class="close-btn" id="close-cam-wall" aria-label="Sulje">✕</button>
+        </div>
+      </div>
+      <div class="cam-wall-grid" id="cam-wall-grid"></div>
+    </div>
+  </div>
+
+  <!-- Camera Lightbox Sheet -->
+  <div class="modal-backdrop" id="cam-modal" hidden>
+    <div class="modal-card glass cam-modal-card">
+      <div class="modal-head">
+        <div>
+          <h2 id="cam-modal-title">Live-tiekamera</h2>
+          <p class="muted-label" id="cam-modal-sub">Fintraffic</p>
+        </div>
+        <button class="close-btn" id="close-cam-modal" aria-label="Sulje">✕</button>
+      </div>
+      <div class="cam-modal-body">
+        <img id="cam-modal-img" src="" alt="Tiekamera" />
+        <div class="cam-presets" id="cam-presets"></div>
+      </div>
+    </div>
+  </div>
+
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+  <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
