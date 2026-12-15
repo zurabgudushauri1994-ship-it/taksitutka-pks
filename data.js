@@ -3,65 +3,71 @@
 // kilpailu-/jonotusmalli, vaihtoehtoiskustannus-siirtymä sekä Itä-Helsinki & erilliset satamat.
 
 export const COST_CONFIG = {
+  vatRate: 0.135, // Suomen henkilökuljetusten ALV 13,5 % (2026)
   variableCostPerKm: 0.25, // €/km henkilöauto
   xlVariableCostPerKm: 0.30, // €/km iso 8 hlö tila-auto (diesel/pakettiautopohja)
-  xlFareMultiplier: 1.38, // Tila-auto / XL / XXL keskimäärin ~38 % korkeampi kyytihinta
+  xlFareMultiplier: 1.38, // Tila-auto / XL / XXL keskimäärin ~38 % korkeampi yksittäisen XL-kyydin hinta
   platformFees: {
     fixutaxi: 0.18,
     bolt: 0.23,
     uber: 0.25,
     all: 0.22,
   },
-  moveBufferEurPerHour: 1.5, // Siirry heti kun uusi alue voittaa nykyisen vähintään +1,5 €/h (ajokulujen jälkeen)
+  stayBufferEur: 2.0, // < 2 €/h -> jää paikalle
+  moveBufferEurPerHour: 4.0, // >= 4 €/h -> siirry (2–4 €/h -> odota vahvistusta)
+  strongMoveBufferEur: 7.0, // > 7 €/h -> vahva siirtymäsuositus
 };
 
-// Kuinka vahvasti alue tuottaa 5–8 hengen ryhmä- / matkalaukkukyytejä (XL / XXL tila-auto)
+// Todennäköisyyspainotettu XL-malli (kaikki kyydit eivät ole XL-tilauksia!)
+// Odotettu hintakerroin = 1 + xlShare * (xlBonusMult - 1)
 export function getXlGroupProfile(spot, hour, isWeekendNight) {
+  let xlShare = 0.10;
+  let xlBonusMult = 1.30;
+  let demandBoost = 2;
+  let compMult = 0.92;
+  let tip = '🚐 Iso auto (5–8 hlö): arviolta ~10 % tilauksista XL-hintaisia tällä alueella.';
+
   if (spot.type === 'airport') {
-    return {
-      demandBoost: 14,
-      fareMult: 1.42,
-      compMult: 0.76, // Paljon vähemmän 8 hlö autoja kuin tavallisia sedaneita!
-      tip: '🚐 XL/8 hlö kultakaivos: perheet, työporukat & isot matkalaukut tarvitsevat tila-auton!',
-    };
+    xlShare = 0.35;
+    xlBonusMult = 1.42;
+    demandBoost = 10;
+    compMult = 0.82;
+    tip = '🚐 XL/8 hlö (arvio ~35 % XL-tilauksia): perheet, työporukat & isot matkalaukut.';
+  } else if (spot.ferryTerminal || spot.type === 'cruise') {
+    xlShare = 0.38;
+    xlBonusMult = 1.44;
+    demandBoost = 11;
+    compMult = 0.80;
+    tip = '🚐 XL/8 hlö (arvio ~38 % XL-tilauksia): Tallinnan & Tukholman seurueet + matkalaukut.';
+  } else if (spot.type === 'nightlife' && (isWeekendNight || hour >= 21 || hour <= 4)) {
+    xlShare = 0.32;
+    xlBonusMult = 1.40;
+    demandBoost = 9;
+    compMult = 0.84;
+    tip = '🚐 XL/8 hlö yöhuippu (arvio ~32 % XL-tilauksia): 5–8 hlö kaveriporukat.';
+  } else if (spot.type === 'arena' || spot.type === 'university' || spot.id === 'pasila-messukeskus') {
+    xlShare = 0.28;
+    xlBonusMult = 1.36;
+    demandBoost = 8;
+    compMult = 0.85;
+    tip = '🚐 XL/8 hlö (arvio ~28 % XL-tilauksia): peli-, keikka- ja messuporukat.';
+  } else if (spot.type === 'hotel' || spot.type === 'business') {
+    xlShare = 0.22;
+    xlBonusMult = 1.38;
+    demandBoost = 6;
+    compMult = 0.88;
+    tip = '🚐 XL/8 hlö (arvio ~22 % XL-tilauksia): yritysryhmät & hotelliseurueet.';
   }
-  if (spot.ferryTerminal || spot.type === 'cruise') {
-    return {
-      demandBoost: 15,
-      fareMult: 1.44,
-      compMult: 0.74,
-      tip: '🚐 XL/8 hlö huippu: Tallinnan & Tukholman seurueet + ostokset/laukut eivät mahdu henkilöautoon!',
-    };
-  }
-  if (spot.type === 'nightlife' && (isWeekendNight || hour >= 21 || hour <= 4)) {
-    return {
-      demandBoost: 13,
-      fareMult: 1.40,
-      compMult: 0.78,
-      tip: '🚐 XL/8 hlö yöhuippu: 5–8 hengen kaveriporukat jakavat mieluummin yhden ison taksin!',
-    };
-  }
-  if (spot.type === 'arena' || spot.type === 'university' || spot.id === 'pasila-messukeskus') {
-    return {
-      demandBoost: 11,
-      fareMult: 1.36,
-      compMult: 0.80,
-      tip: '🚐 XL/8 hlö etu: peli-, keikka-, messu- ja opiskelijaporukat (5–8 hlö) etsivät tila-autoa!',
-    };
-  }
-  if (spot.type === 'hotel' || spot.type === 'business') {
-    return {
-      demandBoost: 8,
-      fareMult: 1.38,
-      compMult: 0.82,
-      tip: '🚐 XL/8 hlö: yritysryhmät & hotelliseurueet lentokentälle/illallisille.',
-    };
-  }
+
+  const fareMult = 1 + xlShare * (xlBonusMult - 1);
   return {
-    demandBoost: 2,
-    fareMult: 1.30,
-    compMult: 0.88,
-    tip: '🚐 Iso auto (5–8 hlö): korkeampi kyytihinta, hieman vähemmän ryhmätilauksia tällä alueella.',
+    xlShare,
+    xlSharePct: Math.round(xlShare * 100),
+    xlBonusMult,
+    demandBoost,
+    fareMult,
+    compMult,
+    tip,
   };
 }
 
@@ -1105,15 +1111,16 @@ export function scoreHotspots({
     const demandFactor = Math.max(0.45, 1.55 - (score / 100) * 1.05);
     let expectedWaitMin = Math.round(spot.baseWaitMin * herdFactor * demandFactor);
 
-    // Itseoppiva GPS-odotusaika: jos kuljettajan omasta GPS-datasta on opittu tämän alueen todellinen odotusaika,
-    // sulautetaan se mukaan (Bayes-tyylinen painotus: n/(n+3))
+    // Vahvistettu tapahtumapohjainen oppiminen (ei sokea GPS-pysähdys!):
+    // Bayes-painotus n/(n+6), ja epäonnistuneet odotukset ("Lähdin ilman kyytiä") kasvattavat odotusarviota!
     const timeBucket = hour < 6 ? 'night' : hour < 12 ? 'morning' : hour < 18 ? 'day' : 'evening';
     const learnedEntry = learnedWaits[`${spot.id}:${timeBucket}`] || learnedWaits[spot.id];
     let learnedCount = 0;
     if (learnedEntry && learnedEntry.count > 0) {
       learnedCount = learnedEntry.count;
-      const w = learnedCount / (learnedCount + 3);
-      expectedWaitMin = Math.round(expectedWaitMin * (1 - w) + learnedEntry.avgWaitMin * w);
+      const w = learnedCount / (learnedCount + 6);
+      const censoredPenalty = (learnedEntry.failedCount || 0) * 2.5;
+      expectedWaitMin = Math.round(expectedWaitMin * (1 - w) + (learnedEntry.avgWaitMin + censoredPenalty) * w);
     }
 
     const qRep = queueReports[spot.id];
@@ -1161,7 +1168,7 @@ export function scoreHotspots({
       directionText = bearingToFinnish(userPos.lat, userPos.lng, spot.lat, spot.lng);
     }
 
-    // 4. KORJATTU SYKLIAIKA-KATE (€/h) — huomioi nyt myös Iso auto / XL (5–8 hlö) hinnoittelun & kulut!
+    // 4. KORJATTU SYKLIAIKA-KATE (€/h) — ALV 13,5 % (2026) + todennäköisyyspainotettu XL-hinta + ei keinotekoista 4 € lattiaa!
     const paidTripMin = Math.round(spot.paidTripMin / speedFactor);
     const pickupMin = Math.round((spot.pickupMin + (isXl ? 1 : 0)) / speedFactor); // ison porukan kyytiin nousu +1 min
     const totalCycleMin = driveMin + expectedWaitMin + pickupMin + paidTripMin + spot.recoveryMin;
@@ -1170,19 +1177,22 @@ export function scoreHotspots({
     const totalKm = distanceKm + spot.paidTripKm + 1.5;
     const stayKm = spot.paidTripKm + 1.5;
 
-    const effectiveFareEur = Math.round(spot.avgFareEur * (xlProf ? xlProf.fareMult : 1.0));
+    const effectiveFareEur = spot.avgFareEur * (xlProf ? xlProf.fareMult : 1.0);
+    const netExVatFare = effectiveFareEur / (1 + COST_CONFIG.vatRate);
     const costPerKm =
       typeof customCostPerKm === 'number' && customCostPerKm > 0.05
         ? customCostPerKm
         : isXl
           ? COST_CONFIG.xlVariableCostPerKm
           : COST_CONFIG.variableCostPerKm;
-    const revAfterFee = effectiveFareEur * (1 - feeRate) - (spot.airportFeeEur || 0);
+    const revAfterFee = netExVatFare * (1 - feeRate) - (spot.airportFeeEur || 0);
     const netContributionMove = revAfterFee - totalKm * costPerKm;
     const netContributionStay = revAfterFee - stayKm * costPerKm;
 
-    const estEurPerHour = Math.max(4, Math.round((60 * netContributionMove) / totalCycleMin));
-    const stayEurPerHour = Math.max(4, Math.round((60 * netContributionStay) / stayCycleMin));
+    const estEurPerHourRaw = Math.max(-15, (60 * netContributionMove) / totalCycleMin);
+    const stayEurPerHourRaw = Math.max(-15, (60 * netContributionStay) / stayCycleMin);
+    const estEurPerHour = Math.round(estEurPerHourRaw);
+    const stayEurPerHour = Math.round(stayEurPerHourRaw);
 
     // 5. Kannattava enimmäisodotus jonossa (erityisesti Lentoasema & Satamat)
     const targetMinRate = isXl ? 28 : 24;
@@ -1247,10 +1257,19 @@ export function scoreHotspots({
       networkFreeHere,
       driverVacuum: false,
       totalCycleMin,
+      stayCycleMin,
+      pickupMin,
+      paidTripMin,
+      netContributionMove,
+      netContributionStay,
+      effectiveFareEur: Math.round(effectiveFareEur),
+      xlSharePct: xlProf ? xlProf.xlSharePct : 0,
+      estEurPerHourRaw,
+      stayEurPerHourRaw,
       estEurPerHour,
       stayEurPerHour,
-      valueScore: estEurPerHour,
-      copilotScore: estEurPerHour, // Älykäs opastus optimoi SUORAAN realistista Kate €/h:ta!
+      valueScore: estEurPerHourRaw,
+      copilotScore: estEurPerHourRaw, // Optimoija vertaa pyöristämätöntä todellista nettokatetta €/h!
       reasons,
       primaryReason: reasons[0],
       appRanking,
@@ -1287,40 +1306,48 @@ export function scoreHotspots({
       const nb = preliminary.find((x) => x.id === neighborId);
       if (!nb || nb.taxiCrowding.level === 'high' || nb.driverVacuum) continue;
       nb.driverVacuum = true;
-      nb.expectedWaitMin = Math.max(3, Math.round(nb.expectedWaitMin * 0.8));
-      nb.estEurPerHour = Math.round(nb.estEurPerHour * 1.08);
-      nb.stayEurPerHour = Math.round(nb.stayEurPerHour * 1.08);
-      nb.copilotScore = nb.estEurPerHour;
+      const oldWait = nb.expectedWaitMin;
+      nb.expectedWaitMin = Math.max(3, Math.round(nb.expectedWaitMin * 0.82));
+      const waitDelta = oldWait - nb.expectedWaitMin;
+      // Lasketaan kate uudelleen todellisesta sykliajasta (ei mielivaltaista *1.08 kerrointa!)
+      nb.totalCycleMin = Math.max(12, nb.totalCycleMin - waitDelta);
+      nb.stayCycleMin = Math.max(12, nb.stayCycleMin - waitDelta);
+      nb.estEurPerHourRaw = Math.max(-15, (60 * nb.netContributionMove) / nb.totalCycleMin);
+      nb.stayEurPerHourRaw = Math.max(-15, (60 * nb.netContributionStay) / nb.stayCycleMin);
+      nb.estEurPerHour = Math.round(nb.estEurPerHourRaw);
+      nb.stayEurPerHour = Math.round(nb.stayEurPerHourRaw);
+      nb.copilotScore = nb.estEurPerHourRaw;
       nb.taxiCrowding = { level: 'low', label: '💎 Kuskityhjiö', color: '#30d158' };
       nb.reasons.unshift(`💎 Kuskityhjiö: muut taksit jonottavat kohteessa ${mag.shortName}`);
       nb.primaryReason = nb.reasons[0];
     }
   }
 
-  // 2. Älykäs siirtymäsuositus: suosittele parempaan paikkaan siirtymistä herkemmin!
-  // Jos toinen alue voittaa nykyisen vähintään +1,5 €/h (ajokulujen jälkeen) TAI
-  // lähellä (<= 10 min) on selvästi tuottoisampi alue (+6 €/h parempi raakakate), ehdota siirtymistä sinne!
+  // 2. Puhdas 60 min nettokatevertailu (EI raakakate-ohitusta, joka voisi suositella tappiollista siirtymää!)
+  // Päätösrajat: < 2 €/h = jää paikalle, 2–4 €/h = odota vahvistusta, 4–7 €/h = siirry, > 7 €/h = vahva siirtymäsuositus
   if (userPos && preliminary.length > 0) {
     const nearest = [...preliminary].sort((a, b) => (a.distanceKm ?? 999) - (b.distanceKm ?? 999))[0];
-    const bestOverall = [...preliminary].sort((a, b) => b.estEurPerHour - a.estEurPerHour)[0];
-    const bestNearbyHot = [...preliminary]
-      .filter((s) => s.id !== nearest?.id && (s.driveMin ?? 99) <= 10)
-      .sort((a, b) => b.stayEurPerHour - a.stayEurPerHour)[0];
+    const bestOverall = [...preliminary].sort((a, b) => b.estEurPerHourRaw - a.estEurPerHourRaw)[0];
 
-    const nearbyBeatsClearly =
-      bestNearbyHot && bestNearbyHot.stayEurPerHour - (nearest?.stayEurPerHour || 0) >= 6;
-
-    if (nearest && nearest.distanceKm <= 2.0) {
-      if (nearbyBeatsClearly) {
-        bestNearbyHot.copilotScore = Math.max(bestNearbyHot.copilotScore, bestOverall.estEurPerHour + 2);
-        bestNearbyHot.reasons.unshift(
-          `🚀 Parempi kohde lähellä (${bestNearbyHot.driveMin} min): ~${bestNearbyHot.stayEurPerHour} €/h vs. nykyinen ~${nearest.stayEurPerHour} €/h`
-        );
-        bestNearbyHot.primaryReason = bestNearbyHot.reasons[0];
-      } else if (bestOverall.estEurPerHour - nearest.stayEurPerHour < COST_CONFIG.moveBufferEurPerHour) {
+    if (nearest && nearest.distanceKm <= 2.0 && bestOverall) {
+      const gainEurPerHour = bestOverall.estEurPerHourRaw - nearest.stayEurPerHourRaw;
+      if (gainEurPerHour < COST_CONFIG.moveBufferEurPerHour) {
         nearest.isAlreadyHere = true;
-        nearest.copilotScore = bestOverall.estEurPerHour + 1;
+        nearest.copilotScore = bestOverall.estEurPerHourRaw + 1;
+        nearest.estEurPerHourRaw = nearest.stayEurPerHourRaw;
         nearest.estEurPerHour = nearest.stayEurPerHour;
+        if (gainEurPerHour >= COST_CONFIG.stayBufferEur && bestOverall.id !== nearest.id) {
+          nearest.reasons.unshift(
+            `🟡 Pieni ero (+${gainEurPerHour.toFixed(1)} €/h kohteeseen ${bestOverall.shortName}) — odota vielä vahvistusta`
+          );
+          nearest.primaryReason = nearest.reasons[0];
+        }
+      } else if (bestOverall.id !== nearest.id) {
+        const prefix = gainEurPerHour >= COST_CONFIG.strongMoveBufferEur ? '🚀 Vahva siirtymäsuositus' : '➡️ Kannattaa siirtyä';
+        bestOverall.reasons.unshift(
+          `${prefix}: +${gainEurPerHour.toFixed(1)} €/h parempi nettokate kuin ${nearest.shortName} (ajokulujen jälkeen)`
+        );
+        bestOverall.primaryReason = bestOverall.reasons[0];
       }
     }
   }
@@ -1328,8 +1355,8 @@ export function scoreHotspots({
   return preliminary;
 }
 
-// Työvuorovertailu (05–14, 06–15, 10–19, 14–23, 17–02) — ChatGPT:n suosittelema #5 ominaisuus!
-export function buildShiftComparison(targetDate, weatherSlice = null, vehicleType = 'xl') {
+// Työvuorovertailu (05–14, 06–15, 10–19, 14–23, 17–02) — korjattu: ALV 13,5 %, valittu alusta, lentokenttämaksu & siirtymäaika!
+export function buildShiftComparison(targetDate, weatherSlice = null, vehicleType = 'xl', platform = 'all') {
   const shifts = [
     { label: '05–14', start: 5 },
     { label: '06–15', start: 6 },
@@ -1341,6 +1368,7 @@ export function buildShiftComparison(targetDate, weatherSlice = null, vehicleTyp
   const day = targetDate.getDay();
   const isWeekend = day === 0 || day === 6;
   const isXl = vehicleType === 'xl';
+  const feeRate = COST_CONFIG.platformFees[platform] ?? COST_CONFIG.platformFees.all;
   const costPerKm = isXl ? COST_CONFIG.xlVariableCostPerKm : COST_CONFIG.variableCostPerKm;
   const { boost } = computeWeatherBoost(weatherSlice);
 
@@ -1354,10 +1382,11 @@ export function buildShiftComparison(targetDate, weatherSlice = null, vehicleTyp
         const sc = logisticScore(raw);
         const comp = spot.driverCompetition * (xlProf ? xlProf.compMult : 1.0);
         const wait = Math.max(4, Math.round(spot.baseWaitMin * comp * (1.5 - (sc / 100) * 1.0)));
-        const cycle = wait + spot.pickupMin + (isXl ? 1 : 0) + spot.paidTripMin + spot.recoveryMin;
-        const fare = spot.avgFareEur * (xlProf ? xlProf.fareMult : 1.0);
-        const net = fare * 0.78 - (spot.paidTripKm + 1.5) * costPerKm;
-        return (60 * net) / cycle;
+        const interZoneMoveMin = 6; // realistinen keskimääräinen siirtymäalueiden välillä
+        const cycle = wait + spot.pickupMin + (isXl ? 1 : 0) + spot.paidTripMin + spot.recoveryMin + interZoneMoveMin;
+        const fareExVat = (spot.avgFareEur * (xlProf ? xlProf.fareMult : 1.0)) / (1 + COST_CONFIG.vatRate);
+        const net = fareExVat * (1 - feeRate) - (spot.airportFeeEur || 0) - (spot.paidTripKm + 3.5) * costPerKm;
+        return Math.max(-10, (60 * net) / cycle);
       })
         .sort((a, b) => b - a)
         .slice(0, 3);
@@ -1548,7 +1577,7 @@ export function runQuantitativeForecast({
       weatherSlice,
       trains,
       events,
-      userPos: minOffset === 0 ? userPos : null,
+      userPos: minOffset <= 30 ? userPos : null,
       planes,
       ships,
       commuterAlerts: minOffset <= 45 ? commuterAlerts : [],
@@ -1601,10 +1630,10 @@ export function runQuantitativeForecast({
     const peakHorizonMin = horizons[series.indexOf(peakFuture)];
     const momentum = series[2] - series[0]; // +30 min vs now
 
-    // Quantitative uncertainty (sigma €/h): higher for airport/ports & lower when more signals agree
+    // Alustava arviohaarukka (kalibroidaan toteutuneella ajodatalla)
     const baseSigma = spotNow.type === 'airport' || spotNow.ferryTerminal ? 7.5 : 4.5;
-    const sigma = Math.max(2.5, Math.round((baseSigma - spotNow.activeSignals * 0.45) * 10) / 10);
-    const p10 = Math.max(6, Math.round(arrivalEv - 1.28 * sigma));
+    const sigma = Math.max(2.5, Math.round((baseSigma - Math.min(3, spotNow.activeSignals) * 0.45) * 10) / 10);
+    const p10 = Math.max(0, Math.round(arrivalEv - 1.28 * sigma));
     const p90 = Math.round(arrivalEv + 1.28 * sigma);
 
     trajectories.push({
@@ -1635,8 +1664,9 @@ export function runQuantitativeForecast({
     })
     .slice(0, 6);
 
-  // 2-Step Bellman Dynamic Programming Optimizer (Step 1: 0..45m, Step 2: 45..90m minus transfer cost)
+  // 2-Step Bellman Dynamic Programming Optimizer (Step 1: 0..45m, Step 2: 45..90m minus real XL/standard transfer cost)
   let bestChain = null;
+  const bellmanCostPerKm = vehicleType === 'xl' ? COST_CONFIG.xlVariableCostPerKm : COST_CONFIG.variableCostPerKm;
   const candidates = trajectories.slice(0, 15);
   for (const leg1 of candidates) {
     const leg1Rate = (leg1.series[0] + leg1.series[1] + leg1.series[2]) / 3;
@@ -1645,9 +1675,9 @@ export function runQuantitativeForecast({
     for (const leg2 of candidates) {
       const leg2Rate = (leg2.series[3] + leg2.series[4] + leg2.series[5]) / 3;
       const moveKm = leg1.id === leg2.id ? 0 : haversineKm(leg1.lat, leg1.lng, leg2.lat, leg2.lng) * 1.25;
-      const moveMin = leg1.id === leg2.id ? 0 : Math.min(25, Math.round((moveKm / 36) * 60));
-      const effectiveLeg2Min = Math.max(15, 45 - moveMin);
-      const leg2Profit = (leg2Rate * effectiveLeg2Min) / 60 - moveKm * COST_CONFIG.variableCostPerKm;
+      const moveMin = leg1.id === leg2.id ? 0 : Math.round((moveKm / 36) * 60);
+      const effectiveLeg2Min = Math.max(0, 45 - moveMin);
+      const leg2Profit = (leg2Rate * effectiveLeg2Min) / 60 - moveKm * bellmanCostPerKm;
       const total90Profit = leg1Profit + leg2Profit;
 
       if (!bestChain || total90Profit > bestChain.total90Profit) {
@@ -1658,7 +1688,7 @@ export function runQuantitativeForecast({
           leg2Rate: Math.round(leg2Rate),
           moveMin,
           total90Profit: Math.round(total90Profit),
-          p10Total: Math.max(15, Math.round(total90Profit - 1.28 * Math.sqrt(leg1.sigma ** 2 + leg2.sigma ** 2) * 1.1)),
+          p10Total: Math.max(0, Math.round(total90Profit - 1.28 * Math.sqrt(leg1.sigma ** 2 + leg2.sigma ** 2) * 1.1)),
           p90Total: Math.round(total90Profit + 1.28 * Math.sqrt(leg1.sigma ** 2 + leg2.sigma ** 2) * 1.1),
         };
       }

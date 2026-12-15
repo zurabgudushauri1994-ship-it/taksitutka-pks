@@ -65,6 +65,9 @@ const state = {
   trackPin: localStorage.getItem('taksitutka_track_pin') || '',
   sharePin: localStorage.getItem('taksitutka_share_pin') || '',
   lastSharePushTs: 0,
+  driverWaitSession: null, // { startedAt, zoneId, zoneName, predictedEur }
+  lockedRecommendation: null, // { spotId, lockedAt, rate } — 8 min hysteresis lock
+  shiftLog: JSON.parse(localStorage.getItem('taksitutka_shift_log') || '[]'),
   trackedTaxi: null,
   weather: null,
   trains: [],
@@ -889,15 +892,28 @@ function renderHeroAndDriverMode(spots) {
 }
 
 function renderEasyBentoTiles() {
-  // 1. Airport Tile
+  // 1. Live Remaining-Wait Airport Assistant (Sunk-Cost Safe + XL Probability + Tikkurila Comparison)
   const airSpot = state.scoredSpots.find((s) => s.id === 'hel-airport');
+  const tikSpot = state.scoredSpots.find((s) => s.id === 'tikkurila');
   const airMain = document.getElementById('bento-airport-main');
   const airSub = document.getElementById('bento-airport-sub');
   if (airSpot && airMain) {
-    const ok = airSpot.expectedWaitMin <= airSpot.maxProfitableWaitMin + 4;
-    airMain.textContent = ok ? `🟢 Jää jonoon (~${airSpot.estEurPerHour} €/h)` : `🔴 Älä jää jonoon (~${airSpot.estEurPerHour} €/h)`;
-    airMain.style.color = ok ? '#30d158' : '#ff453a';
-    airSub.textContent = `Odotus ~${airSpot.expectedWaitMin} min (max ${airSpot.maxProfitableWaitMin} min) · ${state.planes.length} konetta tutkassa`;
+    const queuedMin =
+      state.driverWaitSession && state.driverWaitSession.zoneId === 'hel-airport'
+        ? Math.max(0, Math.round((Date.now() - state.driverWaitSession.startedAt) / 60000))
+        : 0;
+    const remainingWait = Math.max(4, airSpot.expectedWaitMin - Math.round(queuedMin * 0.55));
+    const remCycle = remainingWait + (airSpot.pickupMin || 6) + (airSpot.paidTripMin || 28) + (airSpot.recoveryMin || 6);
+    const rateFromNow = Math.round((60 * (airSpot.netContributionStay || 18)) / remCycle);
+    const tikRate = tikSpot ? tikSpot.estEurPerHour : 22;
+    const stayWorthIt = rateFromNow >= tikRate - 1 && remainingWait <= airSpot.maxProfitableWaitMin + 4;
+    airMain.textContent = stayWorthIt
+      ? `🟢 Jää jonoon (~${rateFromNow} €/h tästä hetkestä)`
+      : `🔴 Poistu → Tikkurila (~${tikRate} €/h vs. ${rateFromNow} €/h)`;
+    airMain.style.color = stayWorthIt ? '#30d158' : '#ff453a';
+    const xlTxt = airSpot.xlSharePct ? ` · XL ~${airSpot.xlSharePct} %` : '';
+    const qTxt = queuedMin > 0 ? `Jonotettu ${queuedMin} min · ` : '';
+    airSub.textContent = `${qTxt}Jäljellä ~${remainingWait} min${xlTxt} · ${state.planes.length} konetta tutkassa`;
   }
 
   // 2. Traffic & Cameras Tile
@@ -952,7 +968,7 @@ function renderEasyBentoTiles() {
   const shMain = document.getElementById('bento-shift-main');
   const shSub = document.getElementById('bento-shift-sub');
   if (shMain) {
-    const rows = buildShiftComparison(getTargetDate(), getWeatherSliceForDate(getTargetDate()), state.vehicleType);
+    const rows = buildShiftComparison(getTargetDate(), getWeatherSliceForDate(getTargetDate()), state.vehicleType, state.platform);
     const best = [...rows].sort((a, b) => b.total9h - a.total9h)[0];
     if (best) {
       shMain.textContent = `Klo ${best.label} (~${best.total9h} €)`;
@@ -1051,46 +1067,110 @@ async function refreshRealStreetRoute(spot) {
   }
 }
 
-// Automaattinen GPS-taksikäyttäytymisen tunnistin + Itseoppiva odotusaikamalli
+// GPS-liiketila telemetriaa varten (EI enää sokeaa pysähdysoppimista kahvitauoista/tankkauksesta!)
+// Oikea odotusaika opitaan nyt VAIN vahvistetuista kuljettajan tapahtumanapeista (Sain kyydin / Lähdin ilman kyytiä).
 function analyzeDriverGpsBehavior(lat, lng, speedKmh) {
   const b = state.driverBehavior;
-  const now = Date.now();
-  const nearest = state.scoredSpots
-    .filter((s) => s.distanceKm != null)
-    .sort((a, bSpot) => a.distanceKm - bSpot.distanceKm)[0];
-
   if (speedKmh == null) return;
-
   if (speedKmh < 5) {
-    // Auto pysähtyneenä / jonossa -> aloitetaan odotuksen seuranta lähimmällä alueella (< 2.5 km)
-    if (b.status !== 'waiting') {
-      b.status = 'waiting';
-      b.waitStartMs = now;
-      b.waitStartPos = { lat, lng };
-      b.waitZoneId = nearest && nearest.distanceKm <= 2.5 ? nearest.id : null;
-    }
+    b.status = 'waiting';
   } else if (speedKmh >= 18) {
-    // Auto lähti liikkeelle! Jos odotti 2..50 min jollakin alueella -> tallenna opittu odotusaika automaattisesti!
-    if (b.status === 'waiting' && b.waitZoneId && b.waitStartMs) {
-      const waitedMin = Math.round((now - b.waitStartMs) / 60000);
-      if (waitedMin >= 2 && waitedMin <= 50) {
-        const h = new Date().getHours();
-        const bucket = h < 6 ? 'night' : h < 12 ? 'morning' : h < 18 ? 'day' : 'evening';
-        const key = `${b.waitZoneId}:${bucket}`;
-        const prev = state.learnedWaits[key] || { avgWaitMin: waitedMin, count: 0 };
-        const newCount = prev.count + 1;
-        const newAvg = Math.round(((prev.avgWaitMin * prev.count + waitedMin) / newCount) * 10) / 10;
-        state.learnedWaits[key] = { avgWaitMin: newAvg, count: newCount };
-        localStorage.setItem('taksitutka_learned_waits', JSON.stringify(state.learnedWaits));
-      }
-    }
     b.status = 'cruising';
-    b.waitZoneId = null;
-    b.waitStartMs = null;
   } else {
-    // 5..17 km/h -> hidas liikenne / ruuhka / nouto
     b.status = 'jam';
   }
+}
+
+// Vahvistettu tapahtumapohjainen oppiminen + 30 päivän työvuoroloki
+function recordDriverEvent(eventType) {
+  const statusEl = document.getElementById('driver-event-status');
+  const now = Date.now();
+  const nearest =
+    state.scoredSpots
+      .filter((s) => s.distanceKm != null)
+      .sort((a, b) => a.distanceKm - b.distanceKm)[0] || state.scoredSpots[0];
+
+  const zoneId = state.driverWaitSession?.zoneId || nearest?.id || 'unknown';
+  const zoneName = state.driverWaitSession?.zoneName || nearest?.shortName || 'PKS';
+  const h = new Date().getHours();
+  const bucket = h < 6 ? 'night' : h < 12 ? 'morning' : h < 18 ? 'day' : 'evening';
+  const key = `${zoneId}:${bucket}`;
+
+  let waitedMin = null;
+  if (state.driverWaitSession) {
+    waitedMin = Math.max(1, Math.round((now - state.driverWaitSession.startedAt) / 60000));
+  }
+
+  if (eventType === 'ride_ended') {
+    state.driverWaitSession = {
+      startedAt: now,
+      zoneId: nearest?.id || 'unknown',
+      zoneName: nearest?.shortName || 'PKS',
+      predictedEur: nearest?.stayEurPerHour || nearest?.estEurPerHour || 0,
+    };
+    if (statusEl) {
+      statusEl.textContent = `🔵 Vapaa (${state.driverWaitSession.zoneName}) — odotusajastin käynnissä!`;
+    }
+    renderEasyBentoTiles();
+  } else if (eventType === 'break') {
+    state.driverWaitSession = null;
+    if (statusEl) {
+      statusEl.textContent = `🟡 Tauko päällä — oppiminen keskeytetty.`;
+    }
+  } else if (eventType === 'got_ride') {
+    if (waitedMin != null && waitedMin <= 90) {
+      const prev = state.learnedWaits[key] || { avgWaitMin: waitedMin, count: 0, failedCount: 0 };
+      const newCount = prev.count + 1;
+      const newAvg = Math.round(((prev.avgWaitMin * prev.count + waitedMin) / newCount) * 10) / 10;
+      state.learnedWaits[key] = { avgWaitMin: newAvg, count: newCount, failedCount: prev.failedCount || 0 };
+      localStorage.setItem('taksitutka_learned_waits', JSON.stringify(state.learnedWaits));
+    }
+    if (statusEl) {
+      statusEl.textContent =
+        waitedMin != null
+          ? `🟢 Kyyti kirjattu (${zoneName}, odotus ${waitedMin} min)!`
+          : `🟢 Kyyti kirjattu (${zoneName})!`;
+    }
+    state.driverWaitSession = null;
+  } else if (eventType === 'left_empty') {
+    // Sensuroitu epäonnistunut odotus — ei koskaan lasketa onnistuneeksi nopeaksi kyydiksi!
+    const prev = state.learnedWaits[key] || { avgWaitMin: waitedMin || 20, count: 0, failedCount: 0 };
+    state.learnedWaits[key] = {
+      avgWaitMin: prev.avgWaitMin,
+      count: prev.count + 1,
+      failedCount: (prev.failedCount || 0) + 1,
+    };
+    localStorage.setItem('taksitutka_learned_waits', JSON.stringify(state.learnedWaits));
+    if (statusEl) {
+      statusEl.textContent = `🔴 Kirjattu tyhjä odotus (${zoneName}${waitedMin ? `, ${waitedMin} min` : ''}) — malli huomioi ruuhkan.`;
+    }
+    state.driverWaitSession = null;
+  }
+
+  const logEntry = {
+    ts: new Date(now).toISOString(),
+    eventType,
+    zoneId,
+    zoneName,
+    waitedMin,
+    platform: state.platform,
+    vehicleType: state.vehicleType,
+    predictedEurPerHour: state.driverWaitSession?.predictedEur ?? nearest?.estEurPerHour ?? null,
+    lat: state.userPos?.lat ?? null,
+    lng: state.userPos?.lng ?? null,
+  };
+  state.shiftLog.push(logEntry);
+  if (state.shiftLog.length > 500) state.shiftLog.shift();
+  localStorage.setItem('taksitutka_shift_log', JSON.stringify(state.shiftLog));
+
+  // Tallenna myös palvelimelle (30 pv kannattavuusloki & CSV-vienti)
+  fetch('/api/shift-log', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(logEntry),
+  }).catch(() => {});
+
+  updateDashboard();
 }
 
 function setDriverPosition(lat, lng, source = 'gps', extras = {}) {
@@ -1663,7 +1743,7 @@ function renderFlightCapacityAndArenas() {
 
   const shiftEl = document.getElementById('shift-comparison');
   if (shiftEl) {
-    const rows = buildShiftComparison(getTargetDate(), getWeatherSliceForDate(getTargetDate()), state.vehicleType);
+    const rows = buildShiftComparison(getTargetDate(), getWeatherSliceForDate(getTargetDate()), state.vehicleType, state.platform);
     const maxEur = Math.max(...rows.map((r) => r.total9h), 1);
     shiftEl.innerHTML = rows
       .map((r) => {
@@ -2033,6 +2113,28 @@ function updateDashboard() {
     if (state.sortBy === 'value') return b.valueScore - a.valueScore;
     return b.score - a.score;
   });
+
+  // 8 minuutin suosituslukitus (estää edestakaisin pomppimisen, ellei uusi alue voita >= +6 €/h!)
+  if (filtered.length > 0) {
+    const now = Date.now();
+    const topNow = filtered[0];
+    const lock = state.lockedRecommendation;
+    if (lock && now - lock.lockedAt < 8 * 60 * 1000) {
+      const lockedIdx = filtered.findIndex((s) => s.id === lock.spotId);
+      if (lockedIdx > 0) {
+        const lockedSpot = filtered[lockedIdx];
+        const diff = (topNow.estEurPerHourRaw ?? topNow.estEurPerHour) - (lockedSpot.estEurPerHourRaw ?? lockedSpot.estEurPerHour);
+        if (diff < 6) {
+          filtered.splice(lockedIdx, 1);
+          filtered.unshift(lockedSpot);
+        } else {
+          state.lockedRecommendation = { spotId: topNow.id, lockedAt: now, rate: topNow.estEurPerHourRaw ?? topNow.estEurPerHour };
+        }
+      }
+    } else if (!topNow.isAlreadyHere) {
+      state.lockedRecommendation = { spotId: topNow.id, lockedAt: now, rate: topNow.estEurPerHourRaw ?? topNow.estEurPerHour };
+    }
+  }
 
   state.scoredSpots = filtered;
 
@@ -2453,6 +2555,13 @@ function bindEvents() {
       }
     });
   }
+
+  // 4 Safe Parked-Only Driver Event Buttons
+  document.querySelectorAll('#driver-event-card .drv-ev-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      recordDriverEvent(btn.dataset.ev);
+    });
+  });
 
   // Private PIN-Protected Live Taxi Sharing & Tracking (Direct Browser GPS + Traccar)
   const trackModal = document.getElementById('track-taxi-modal');

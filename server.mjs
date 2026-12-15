@@ -571,6 +571,56 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // Persistent Shift Event Log (30-day profitability & prediction calibration study)
+  if (urlPath === '/api/shift-log') {
+    if (req.method === 'POST') {
+      let body = '';
+      req.on('data', (c) => {
+        if (body.length < 16384) body += c;
+      });
+      req.on('end', () => {
+        try {
+          const entry = JSON.parse(body || '{}');
+          if (entry && entry.eventType) {
+            shiftLogs.push({
+              ts: entry.ts || new Date().toISOString(),
+              eventType: String(entry.eventType).slice(0, 32),
+              zoneId: String(entry.zoneId || '').slice(0, 48),
+              zoneName: String(entry.zoneName || '').slice(0, 64),
+              waitedMin: entry.waitedMin ?? '',
+              platform: String(entry.platform || 'all').slice(0, 24),
+              vehicleType: String(entry.vehicleType || 'xl').slice(0, 16),
+              predictedEurPerHour: entry.predictedEurPerHour ?? '',
+            });
+            if (shiftLogs.length > 2000) shiftLogs.shift();
+          }
+        } catch {
+          // ignore malformed payload
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: true, count: shiftLogs.length }));
+      });
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ count: shiftLogs.length, logs: shiftLogs }));
+    return;
+  }
+
+  if (urlPath === '/api/shift-log.csv') {
+    const header = 'timestamp,event_type,zone_id,zone_name,waited_min,platform,vehicle_type,predicted_eur_per_hour';
+    const rows = shiftLogs.map((r) =>
+      [r.ts, r.eventType, r.zoneId, `"${String(r.zoneName).replace(/"/g, '""')}"`, r.waitedMin, r.platform, r.vehicleType, r.predictedEurPerHour].join(',')
+    );
+    res.writeHead(200, {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': 'attachment; filename="taksitutka-shift-log.csv"',
+      'Cache-Control': 'no-store',
+    });
+    res.end([header, ...rows].join('\n'));
+    return;
+  }
+
   const filePath = path.join(__dirname, urlPath === '/' ? 'index.html' : urlPath);
   if (!filePath.startsWith(__dirname)) {
     res.writeHead(403);
@@ -594,6 +644,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 const SERVER_VERSION = String(Date.now());
+const shiftLogs = [];
 
 server.listen(PORT, HOST, () => {
   console.log(`Taksitutka PKS running at http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);

@@ -1694,6 +1694,68 @@ body.driver-only #easy-open-map-target {
 
 .easy-stat-val.blue { color: #64d2ff; }
 
+/* 4 Safe Driver Event Buttons (True Event-Driven Self-Learning) */
+.driver-event-card {
+  background: rgba(28, 28, 34, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 20px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.driver-event-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.driver-event-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.driver-event-status {
+  font-size: 12.5px;
+  color: #64d2ff;
+  font-weight: 600;
+}
+
+.driver-event-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.drv-ev-btn {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  padding: 12px 10px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+  text-align: center;
+}
+
+.drv-ev-btn.ev-green { background: rgba(48, 209, 88, 0.22); border-color: rgba(48, 209, 88, 0.45); }
+.drv-ev-btn.ev-blue { background: rgba(10, 132, 255, 0.22); border-color: rgba(10, 132, 255, 0.45); }
+.drv-ev-btn.ev-yellow { background: rgba(255, 214, 10, 0.18); border-color: rgba(255, 214, 10, 0.42); }
+.drv-ev-btn.ev-red { background: rgba(255, 69, 58, 0.20); border-color: rgba(255, 69, 58, 0.45); }
+
+body.light-mode .driver-event-card {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(0, 0, 0, 0.12);
+}
+
+body.light-mode .drv-ev-btn {
+  color: #111111;
+}
+
 /* Personalized "Hei Iosif" PIN Login Gate */
 .iosif-gate {
   position: fixed;
