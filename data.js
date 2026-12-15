@@ -12,7 +12,7 @@ export const COST_CONFIG = {
     uber: 0.25,
     all: 0.22,
   },
-  moveBufferEurPerHour: 3.0, // Siirry vain jos uusi alue voittaa nykyisen vähintään +3 €/h
+  moveBufferEurPerHour: 1.5, // Siirry heti kun uusi alue voittaa nykyisen vähintään +1,5 €/h (ajokulujen jälkeen)
 };
 
 // Kuinka vahvasti alue tuottaa 5–8 hengen ryhmä- / matkalaukkukyytejä (XL / XXL tila-auto)
@@ -1297,13 +1297,27 @@ export function scoreHotspots({
     }
   }
 
-  // 2. Vaihtoehtoiskustannus-tarkistus: jos kuljettajan sijainti tiedetään,
-  // suosittele siirtymistä VAIN jos paras muu alue voittaa lähimmän alueen vähintään +3 €/h!
+  // 2. Älykäs siirtymäsuositus: suosittele parempaan paikkaan siirtymistä herkemmin!
+  // Jos toinen alue voittaa nykyisen vähintään +1,5 €/h (ajokulujen jälkeen) TAI
+  // lähellä (<= 10 min) on selvästi tuottoisampi alue (+6 €/h parempi raakakate), ehdota siirtymistä sinne!
   if (userPos && preliminary.length > 0) {
     const nearest = [...preliminary].sort((a, b) => (a.distanceKm ?? 999) - (b.distanceKm ?? 999))[0];
     const bestOverall = [...preliminary].sort((a, b) => b.estEurPerHour - a.estEurPerHour)[0];
+    const bestNearbyHot = [...preliminary]
+      .filter((s) => s.id !== nearest?.id && (s.driveMin ?? 99) <= 10)
+      .sort((a, b) => b.stayEurPerHour - a.stayEurPerHour)[0];
+
+    const nearbyBeatsClearly =
+      bestNearbyHot && bestNearbyHot.stayEurPerHour - (nearest?.stayEurPerHour || 0) >= 6;
+
     if (nearest && nearest.distanceKm <= 2.0) {
-      if (bestOverall.estEurPerHour - nearest.stayEurPerHour < COST_CONFIG.moveBufferEurPerHour) {
+      if (nearbyBeatsClearly) {
+        bestNearbyHot.copilotScore = Math.max(bestNearbyHot.copilotScore, bestOverall.estEurPerHour + 2);
+        bestNearbyHot.reasons.unshift(
+          `🚀 Parempi kohde lähellä (${bestNearbyHot.driveMin} min): ~${bestNearbyHot.stayEurPerHour} €/h vs. nykyinen ~${nearest.stayEurPerHour} €/h`
+        );
+        bestNearbyHot.primaryReason = bestNearbyHot.reasons[0];
+      } else if (bestOverall.estEurPerHour - nearest.stayEurPerHour < COST_CONFIG.moveBufferEurPerHour) {
         nearest.isAlreadyHere = true;
         nearest.copilotScore = bestOverall.estEurPerHour + 1;
         nearest.estEurPerHour = nearest.stayEurPerHour;
