@@ -146,6 +146,9 @@ let cameraLayer;
 let eventLayer;
 let trafficLayer;
 let userMarker = null;
+let trackedTaxiMarker = null;
+let trackedTaxiTrailLine = null;
+const trackedTaxiTrailCoords = [];
 const markerById = new Map();
 const hslDelayedMap = new Map();
 const hslLiveMap = new Map();
@@ -2416,6 +2419,41 @@ function bindEvents() {
     updateDashboard();
   });
 
+  // Collapsible Map Sidebar ("Pienennä paneeli" -> full-screen map!)
+  const sidebarEl = document.getElementById('floating-sidebar');
+  const collapseBtn = document.getElementById('sidebar-collapse-btn');
+  const collapseLbl = document.getElementById('sidebar-collapse-label');
+  const setSidebarCollapsed = (collapsed) => {
+    if (!sidebarEl) return;
+    sidebarEl.classList.toggle('collapsed', collapsed);
+    document.body.classList.toggle('sidebar-is-collapsed', collapsed);
+    if (collapseLbl) {
+      collapseLbl.textContent = collapsed
+        ? '▲ Näytä tiedot & kohteet'
+        : '▼ Pienennä paneeli (näytä kartta)';
+    }
+    setTimeout(() => map && map.invalidateSize(), 220);
+  };
+  if (collapseBtn) {
+    collapseBtn.addEventListener('click', () => {
+      setSidebarCollapsed(!sidebarEl.classList.contains('collapsed'));
+    });
+  }
+  window.__setSidebarCollapsed = setSidebarCollapsed;
+
+  // Floating Iosif Live Pill click -> fly directly to Iosif's taxi
+  const iosifLivePill = document.getElementById('iosif-live-pill');
+  if (iosifLivePill) {
+    iosifLivePill.addEventListener('click', () => {
+      if (state.trackedTaxi && typeof state.trackedTaxi.lat === 'number') {
+        map.flyTo([state.trackedTaxi.lat, state.trackedTaxi.lng], 15, { duration: 0.7 });
+        if (trackedTaxiMarker) trackedTaxiMarker.openPopup();
+      } else {
+        pollTrackedTaxi();
+      }
+    });
+  }
+
   // Private PIN-Protected Live Taxi Sharing & Tracking (Direct Browser GPS + Traccar)
   const trackModal = document.getElementById('track-taxi-modal');
   const pinInput = document.getElementById('track-pin-input');
@@ -2482,6 +2520,7 @@ function bindEvents() {
     trackModal.hidden = true;
     const easyAppEl = document.getElementById('easy-app');
     if (easyAppEl) easyAppEl.hidden = true;
+    if (window.__setSidebarCollapsed) window.__setSidebarCollapsed(true);
     setTimeout(() => map && map.invalidateSize(), 120);
     pollTrackedTaxi();
   });
@@ -2708,24 +2747,47 @@ function syncRainRadarLayer() {
 function updateShareTrackButtonsUi() {
   const mapBtn = document.getElementById('open-track-taxi-btn');
   const easyBtn = document.getElementById('easy-track-btn');
+  const livePill = document.getElementById('iosif-live-pill');
+  const livePillText = document.getElementById('iosif-live-pill-text');
+
+  // Driver-Only mode: Iosif sees ONLY the simple Easy view!
+  document.body.classList.toggle('driver-only', Boolean(state.sharePin && !state.trackPin));
+
   if (state.sharePin) {
     if (mapBtn) {
       mapBtn.classList.add('live');
       mapBtn.textContent = `📡 Jaetaan (${state.sharePin})`;
     }
     if (easyBtn) easyBtn.textContent = `📡 LIVE`;
+    if (livePill) livePill.hidden = true;
   } else if (state.trackPin) {
     if (mapBtn) {
       mapBtn.classList.add('live');
       mapBtn.textContent = `🚕 Seurataan`;
     }
     if (easyBtn) easyBtn.textContent = `👀 LIVE`;
+    if (livePill) {
+      livePill.hidden = false;
+      if (!state.trackedTaxi && livePillText) {
+        livePill.classList.remove('is-live');
+        livePillText.textContent = `🟡 Odotetaan Iosifin GPS-signaalia (PIN ${state.trackPin})...`;
+      }
+    }
   } else {
     if (mapBtn) {
       mapBtn.classList.remove('live');
       mapBtn.textContent = `🚕 Seuraa`;
     }
     if (easyBtn) easyBtn.textContent = `🚕 PIN`;
+    if (livePill) livePill.hidden = true;
+    if (trackedTaxiMarker && map) {
+      map.removeLayer(trackedTaxiMarker);
+      trackedTaxiMarker = null;
+    }
+    if (trackedTaxiTrailLine && map) {
+      map.removeLayer(trackedTaxiTrailLine);
+      trackedTaxiTrailLine = null;
+    }
   }
 }
 
@@ -2749,19 +2811,62 @@ async function pollTrackedTaxi() {
     const res = await fetch(`/api/driver-live?pin=${encodeURIComponent(state.trackPin)}`);
     if (!res.ok) return;
     const data = await res.json();
+    const livePill = document.getElementById('iosif-live-pill');
+    const livePillText = document.getElementById('iosif-live-pill-text');
+
     if (data.active && typeof data.lat === 'number' && typeof data.lng === 'number') {
+      const firstFix = !state.trackedTaxi;
       state.trackedTaxi = data;
+      const kmh = data.speedKmh || 0;
+      const ageSec = data.ageSec != null ? data.ageSec : 0;
       const mapBtn = document.getElementById('open-track-taxi-btn');
-      if (mapBtn) mapBtn.textContent = `🚕 ${data.speedKmh || 0} km/h`;
+      if (mapBtn) mapBtn.textContent = `🚕 Iosif ${kmh} km/h`;
       const easyBtn = document.getElementById('easy-track-btn');
-      if (easyBtn) easyBtn.textContent = `🚕 ${data.speedKmh || 0} km/h`;
-      setDriverPosition(data.lat, data.lng, 'tracked', {
-        speed: (data.speedKmh || 0) / 3.6,
-        accuracy: 15,
-      });
-      if (map) {
-        map.panTo([data.lat, data.lng], { animate: true, duration: 0.6 });
+      if (easyBtn) easyBtn.textContent = `🚕 ${kmh} km/h`;
+
+      if (livePill && livePillText) {
+        livePill.hidden = false;
+        livePill.classList.add('is-live');
+        livePillText.textContent = `🟢 Iosif LIVE · ${kmh} km/h · ${ageSec < 60 ? `${ageSec} s sitten` : `${Math.round(ageSec / 60)} min sitten`} · Keskitä`;
       }
+
+      // Dedicated high-visibility yellow taxi marker (never overwritten by your own PC GPS!)
+      if (map) {
+        if (trackedTaxiMarker) map.removeLayer(trackedTaxiMarker);
+        trackedTaxiMarker = L.marker([data.lat, data.lng], {
+          zIndexOffset: 1200,
+          icon: L.divIcon({
+            className: '',
+            html: `<div class="iosif-taxi-marker">🚕 Iosif · ${kmh} km/h</div>`,
+            iconSize: [0, 0],
+          }),
+        })
+          .bindPopup(
+            `<div class="popup-box"><h4>🚕 Iosifin taksi (LIVE)</h4><p>Nopeus: <strong>${kmh} km/h</strong><br/>Päivitetty: ${ageSec} s sitten</p></div>`
+          )
+          .addTo(map);
+
+        trackedTaxiTrailCoords.push([data.lat, data.lng]);
+        if (trackedTaxiTrailCoords.length > 40) trackedTaxiTrailCoords.shift();
+        if (trackedTaxiTrailLine) map.removeLayer(trackedTaxiTrailLine);
+        if (trackedTaxiTrailCoords.length >= 2) {
+          trackedTaxiTrailLine = L.polyline(trackedTaxiTrailCoords, {
+            color: '#ffd60a',
+            weight: 4,
+            opacity: 0.85,
+          }).addTo(map);
+        }
+
+        if (firstFix) {
+          map.flyTo([data.lat, data.lng], 14, { duration: 0.8 });
+        } else {
+          map.panTo([data.lat, data.lng], { animate: true, duration: 0.6 });
+        }
+      }
+    } else if (livePill && livePillText) {
+      livePill.hidden = false;
+      livePill.classList.remove('is-live');
+      livePillText.textContent = `🟡 Odotetaan Iosifin GPS-signaalia (PIN ${state.trackPin})...`;
     }
   } catch {
     // ignore transient poll errors
@@ -2868,6 +2973,7 @@ function setupIosifPinGate() {
       gate.hidden = true;
       const easyAppEl = document.getElementById('easy-app');
       if (easyAppEl) easyAppEl.hidden = true;
+      if (window.__setSidebarCollapsed) window.__setSidebarCollapsed(true);
       setTimeout(() => map && map.invalidateSize(), 150);
       pollTrackedTaxi();
     });
@@ -2886,14 +2992,13 @@ if (state.sharePin || localStorage.getItem('taksitutka_iosif_unlocked') === '1')
 updateShareTrackButtonsUi();
 
 if (state.trackPin) {
-  if (urlTrackPin.length >= 4) {
-    const easyAppEl = document.getElementById('easy-app');
-    if (easyAppEl) easyAppEl.hidden = true;
-    setTimeout(() => map && map.invalidateSize(), 150);
-  }
+  const easyAppEl = document.getElementById('easy-app');
+  if (easyAppEl) easyAppEl.hidden = true;
+  if (window.__setSidebarCollapsed) window.__setSidebarCollapsed(true);
+  setTimeout(() => map && map.invalidateSize(), 150);
   pollTrackedTaxi();
 }
-setInterval(pollTrackedTaxi, 10 * 1000);
+setInterval(pollTrackedTaxi, 8 * 1000);
 
 // Register PWA Service Worker for "Add to Home Screen" installation
 if ('serviceWorker' in navigator) {

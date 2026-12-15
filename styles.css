@@ -469,7 +469,7 @@ html, body {
 .ios-switch:checked { background: var(--green); }
 .ios-switch:checked::after { transform: translateX(14px); }
 
-/* Floating Apple Maps Right Sidebar */
+/* Floating Apple Maps Right Sidebar (Collapsible) */
 .floating-sidebar {
   position: absolute;
   top: 14px;
@@ -478,11 +478,113 @@ html, body {
   width: 390px;
   z-index: 600;
   border-radius: var(--radius-xl);
-  padding: 16px;
+  padding: 12px 16px 16px;
   display: flex;
   flex-direction: column;
   gap: 12px;
   overflow: hidden;
+  transition: height 0.28s cubic-bezier(0.22, 1, 0.36, 1), width 0.25s ease, bottom 0.25s ease;
+}
+
+.sidebar-collapse-btn {
+  width: 100%;
+  border: none;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 8px 12px;
+  border-radius: 12px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.sidebar-collapse-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.sidebar-handle-bar {
+  width: 38px;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.floating-sidebar.collapsed {
+  bottom: auto;
+  height: auto !important;
+  width: auto;
+  min-width: 220px;
+  padding: 8px;
+}
+
+.floating-sidebar.collapsed > *:not(.sidebar-collapse-btn) {
+  display: none !important;
+}
+
+/* Floating Live Pill for Tracking Iosif's Taxi */
+.iosif-live-pill {
+  position: absolute;
+  top: 68px;
+  left: 14px;
+  z-index: 650;
+  border: 1px solid rgba(255, 214, 10, 0.45);
+  border-radius: 99px;
+  padding: 9px 15px;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+}
+
+.iosif-live-pill[hidden] { display: none; }
+
+.iosif-pill-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ffd60a;
+  box-shadow: 0 0 8px #ffd60a;
+}
+
+.iosif-live-pill.is-live .iosif-pill-dot {
+  background: #30d158;
+  box-shadow: 0 0 10px #30d158;
+}
+
+/* High-Visibility Pulsing Yellow Taxi Marker for Iosif */
+.iosif-taxi-marker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #ffd60a;
+  color: #000000;
+  font-weight: 800;
+  font-size: 13px;
+  padding: 6px 11px;
+  border-radius: 99px;
+  border: 2.5px solid #ffffff;
+  white-space: nowrap;
+  box-shadow: 0 0 0 6px rgba(255, 214, 10, 0.35), 0 8px 20px rgba(0, 0, 0, 0.55);
+  transform: translate(-50%, -50%);
+}
+
+/* Driver-Only Mode: Iosif sees ONLY the clean Easy Phone App (no complex map switching) */
+body.driver-only #easy-to-map-btn,
+body.driver-only #easy-radar-banner,
+body.driver-only .easy-tabbar,
+body.driver-only #easy-open-map-target {
+  display: none !important;
 }
 
 /* Subtle Alert Strip */
@@ -1246,7 +1348,16 @@ html, body {
     width: auto;
     height: 52vh;
   }
-  .map-controls-bottom { bottom: calc(52vh + 18px); }
+  .floating-sidebar.collapsed {
+    top: auto;
+    bottom: 10px;
+    left: 10px;
+    right: 10px;
+    width: auto;
+    height: auto !important;
+  }
+  .map-controls-bottom { bottom: calc(52vh + 18px); transition: bottom 0.25s ease; }
+  body.sidebar-is-collapsed .map-controls-bottom { bottom: 72px; }
   .driver-big-buttons, .backup-grid { grid-template-columns: 1fr; }
 }
 

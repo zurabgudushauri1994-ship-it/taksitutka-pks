@@ -185,8 +185,18 @@
       </div>
     </div>
 
-    <!-- Floating Apple Maps-Style Right Glass Panel -->
-    <aside class="floating-sidebar glass">
+    <!-- Floating Live Status Pill for Tracking Iosif's Taxi -->
+    <button class="iosif-live-pill glass" id="iosif-live-pill" hidden>
+      <span class="iosif-pill-dot"></span>
+      <span id="iosif-live-pill-text">🟡 Odotetaan Iosifin GPS-signaalia...</span>
+    </button>
+
+    <!-- Floating Apple Maps-Style Right Glass Panel (Collapsible!) -->
+    <aside class="floating-sidebar glass" id="floating-sidebar">
+      <button class="sidebar-collapse-btn" id="sidebar-collapse-btn" title="Pienennä tai avaa tietopaneeli">
+        <span class="sidebar-handle-bar"></span>
+        <span id="sidebar-collapse-label">▼ Pienennä paneeli (näytä kartta)</span>
+      </button>
       <!-- Subtle Urgent Alert Banner (only shown when active) -->
       <div class="alert-strip" id="alpha-banner" hidden></div>
 
