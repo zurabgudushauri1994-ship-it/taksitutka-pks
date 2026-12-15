@@ -1337,28 +1337,113 @@ body.driver-only #easy-open-map-target {
 .cam-preset-btn { border: none; background: rgba(255, 255, 255, 0.1); color: var(--text); font-family: inherit; font-size: 12px; font-weight: 600; padding: 6px 12px; border-radius: 99px; cursor: pointer; }
 .cam-preset-btn.active { background: var(--text); color: #000; }
 
-/* Responsive Mobile/Tablet */
+/* Responsive Mobile/Tablet — Clean Apple Maps Single-Row Layout (Zero Overlap!) */
 @media (max-width: 960px) {
-  .floating-topbar { right: 14px; }
-  .iosif-live-pill { top: 124px; left: 12px; font-size: 12.5px; padding: 7px 12px; }
-  .floating-sidebar {
-    top: auto;
+  .floating-topbar {
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    padding: 6px 8px;
+    gap: 6px;
+    border-radius: 16px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    justify-content: flex-start;
+  }
+  .floating-topbar::-webkit-scrollbar { display: none; }
+  .floating-topbar > * { flex-shrink: 0; }
+  .brand-lockup { padding-right: 4px; }
+  .brand-name { font-size: 14px; }
+  .topbar-right { flex-wrap: nowrap; gap: 5px; }
+  .segmented-control { padding: 2px; }
+  .seg-btn { padding: 5px 8px; font-size: 11.5px; white-space: nowrap; }
+  .pill-action { padding: 6px 10px; font-size: 11.5px; white-space: nowrap; }
+  .circle-btn { width: 30px; height: 30px; font-size: 13px; }
+  .weather-chip { padding: 5px 8px; font-size: 11.5px; }
+
+  /* Live Iosif Status Pill cleanly below the 1-row topbar (zero overlap!) */
+  .iosif-live-pill {
+    top: 60px;
     left: 10px;
     right: 10px;
-    bottom: 10px;
+    max-width: calc(100vw - 20px);
+    justify-content: center;
+    font-size: 12px;
+    padding: 7px 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Move Leaflet zoom buttons cleanly below the live pill */
+  .leaflet-top.leaflet-left {
+    top: 104px !important;
+    left: 6px !important;
+  }
+
+  /* Compact non-overlapping hotspot pins on mobile */
+  .pin-circle {
+    width: 28px !important;
+    height: 28px !important;
+    font-size: 11px !important;
+  }
+  .pin-label {
+    font-size: 9.5px !important;
+    padding: 1px 5px !important;
+    margin-top: 2px !important;
+  }
+
+  .floating-sidebar {
+    top: auto;
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
     width: auto;
     height: 52vh;
+    border-radius: 20px;
   }
   .floating-sidebar.collapsed {
     top: auto;
-    bottom: 10px;
-    left: 10px;
-    right: 10px;
+    bottom: 8px;
+    left: 8px;
+    right: 8px;
     width: auto;
     height: auto !important;
+    padding: 6px;
   }
-  .map-controls-bottom { bottom: calc(52vh + 18px); transition: bottom 0.25s ease; }
-  body.sidebar-is-collapsed .map-controls-bottom { bottom: 72px; }
+  .sidebar-collapse-btn {
+    padding: 7px 10px;
+    font-size: 12.5px;
+  }
+
+  /* Single-row swipeable bottom controls right above the sidebar/collapsed pill */
+  .map-controls-bottom {
+    left: 8px;
+    right: 8px;
+    bottom: calc(52vh + 14px);
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 6px;
+    transition: bottom 0.25s ease;
+  }
+  .map-controls-bottom::-webkit-scrollbar { display: none; }
+  .map-controls-bottom > * { flex-shrink: 0; }
+  .ctrl-btn { padding: 6px 9px; font-size: 11.5px; white-space: nowrap; }
+  .layers-trigger { padding: 6px 11px; font-size: 11.5px; }
+  .layers-popover {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: 115px;
+    width: auto;
+    max-height: 58vh;
+    overflow-y: auto;
+  }
+  body.sidebar-is-collapsed .map-controls-bottom { bottom: 64px; }
   .driver-big-buttons, .backup-grid { grid-template-columns: 1fr; }
 }
 
