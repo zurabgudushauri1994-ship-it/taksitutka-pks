@@ -1340,6 +1340,7 @@ body.driver-only #easy-open-map-target {
 /* Responsive Mobile/Tablet */
 @media (max-width: 960px) {
   .floating-topbar { right: 14px; }
+  .iosif-live-pill { top: 124px; left: 12px; font-size: 12.5px; padding: 7px 12px; }
   .floating-sidebar {
     top: auto;
     left: 10px;

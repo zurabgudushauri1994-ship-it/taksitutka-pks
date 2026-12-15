@@ -562,6 +562,15 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (urlPath === '/api/version') {
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
+    res.end(JSON.stringify({ version: SERVER_VERSION }));
+    return;
+  }
+
   const filePath = path.join(__dirname, urlPath === '/' ? 'index.html' : urlPath);
   if (!filePath.startsWith(__dirname)) {
     res.writeHead(403);
@@ -575,10 +584,16 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     const ext = path.extname(filePath).toLowerCase();
-    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+    const isCode = ext === '.html' || ext === '.js' || ext === '.css' || ext === '.json';
+    res.writeHead(200, {
+      'Content-Type': MIME[ext] || 'application/octet-stream',
+      ...(isCode ? { 'Cache-Control': 'no-store, no-cache, must-revalidate' } : {}),
+    });
     res.end(content);
   });
 });
+
+const SERVER_VERSION = String(Date.now());
 
 server.listen(PORT, HOST, () => {
   console.log(`Taksitutka PKS running at http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);

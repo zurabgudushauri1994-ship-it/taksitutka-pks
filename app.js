@@ -2998,14 +2998,43 @@ if (state.trackPin) {
   setTimeout(() => map && map.invalidateSize(), 150);
   pollTrackedTaxi();
 }
-setInterval(pollTrackedTaxi, 8 * 1000);
+setInterval(pollTrackedTaxi, 5 * 1000);
+
+// Auto-detect new deployments so Iosif ALWAYS gets updates automatically without pressing F5!
+let knownServerVersion = null;
+async function checkAppVersionAndAutoUpdate() {
+  try {
+    const res = await fetch('/api/version', { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!data.version) return;
+    if (knownServerVersion && knownServerVersion !== data.version) {
+      window.location.reload();
+      return;
+    }
+    knownServerVersion = data.version;
+  } catch {
+    // ignore offline errors
+  }
+}
+checkAppVersionAndAutoUpdate();
+setInterval(checkAppVersionAndAutoUpdate, 45 * 1000);
+
+// Fast 45-second live data refresh + instant refresh when returning to the app
+setInterval(refreshAllLiveData, 45 * 1000);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    checkAppVersionAndAutoUpdate();
+    refreshAllLiveData();
+    if (state.trackPin) pollTrackedTaxi();
+  }
+});
 
 // Register PWA Service Worker for "Add to Home Screen" installation
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
 
-setInterval(refreshAllLiveData, 2 * 60 * 1000);
 setInterval(() => {
   document.getElementById('clock-display').textContent = new Date().toLocaleTimeString('fi-FI', {
     hour: '2-digit',
