@@ -1,3 +1,5 @@
+import { isInactiveEvent, isCancelledFlightStatus } from './signal-status.js';
+
 // PKS (Helsinki, Espoo, Vantaa) — Kalibroitu kysyntä-, kilpailu- ja Kate €/h -moottori
 // Korjattu: logistinen pisteytys (ei 99-kattoa), todellinen sykliaika-kate (€/h),
 // kilpailu-/jonotusmalli, vaihtoehtoiskustannus-siirtymä sekä Itä-Helsinki & erilliset satamat.
@@ -904,6 +906,11 @@ export function scoreHotspots({
   anonNetwork = { totalOnline: 0, drivers: [] },
   customCostPerKm = null, // Laskettu oikeasta live-dieselhinnasta + auton kulutuksesta
 }) {
+  const activeEvents = events.filter((ev) => !isInactiveEvent(ev));
+  const finaviaSoon = finaviaFlights.filter((f) =>
+    !f.cancelled && !isCancelledFlightStatus(f.status) && Number.isFinite(f.diffMin) &&
+    f.diffMin >= -20 && f.diffMin <= 50
+  );
   const hour = targetDate.getHours();
   const minute = targetDate.getMinutes();
   const day = targetDate.getDay();
@@ -968,7 +975,6 @@ export function scoreHotspots({
 
     // Lentoasema: realistinen taksitilausennuste (Seats * LoadFactor * DestShare * TaxiShare / GroupSize)
     if (spot.type === 'airport') {
-      const finaviaSoon = finaviaFlights.filter((f) => f.diffMin >= -20 && f.diffMin <= 50);
       if (finaviaSoon.length > 0) {
         const estOrders = Math.round(
           finaviaSoon.reduce((sum, f) => sum + ((f.seats || 170) * 0.82 * 0.65 * 0.14) / 1.6, 0)
@@ -1027,7 +1033,7 @@ export function scoreHotspots({
     }
 
     // Tapahtumat (sisältää myös päättymisen jälkeisen 25 min purun, ei putoa heti nollaan)
-    const nearbyEvents = events.filter((ev) => ev.lat && ev.lng && haversineKm(spot.lat, spot.lng, ev.lat, ev.lng) <= 2.0);
+    const nearbyEvents = activeEvents.filter((ev) => ev.lat && ev.lng && haversineKm(spot.lat, spot.lng, ev.lat, ev.lng) <= 2.0);
     const endingSoon = nearbyEvents.find((ev) => {
       if (!ev.endTime) return false;
       const diffMin = (ev.endTime.getTime() - targetDate.getTime()) / 60000;
@@ -1211,7 +1217,7 @@ export function scoreHotspots({
     let activeSignals = 1;
     if (appliedWeather >= 5) activeSignals++;
     if (spot.stationCode && trains.some((t) => t.station === spot.stationCode)) activeSignals++;
-    if (spot.type === 'airport' && (planes.some((p) => p.descending) || finaviaFlights.length > 0)) activeSignals += 2;
+    if (spot.type === 'airport' && (planes.some((p) => p.descending) || finaviaSoon.length > 0)) activeSignals += 2;
     if (spot.ferryTerminal && ships.some((s) => s.approaching && s.portId === spot.id)) activeSignals += 2;
     if (nearbyEvents.length > 0) activeSignals++;
     if (qRep) activeSignals += 2;
@@ -1444,7 +1450,7 @@ export function buildAlphaAlerts({
   }
 
   const exitEvent = events.find((ev) => {
-    if (!ev.endTime) return false;
+    if (isInactiveEvent(ev) || !ev.endTime) return false;
     const diff = (ev.endTime.getTime() - nowMs) / 60000;
     return diff >= -20 && diff <= 45;
   });

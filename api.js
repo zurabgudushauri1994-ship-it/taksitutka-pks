@@ -1,3 +1,5 @@
+import { isInactiveEvent } from './signal-status.js';
+
 // Reaaliaikaiset avoimen datan haut:
 // 1. Open-Meteo (sää + 15 min sadetutka)
 // 2. Fintraffic Digitraffic Rail (VR-kaukojunat + Kehäradan I/P-lentoasemajunien häiriöt)
@@ -377,6 +379,7 @@ export async function fetchHelsinkiEvents() {
   const events = [];
   const seen = new Set();
   for (const ev of json.data || []) {
+    if (isInactiveEvent(ev)) continue;
     const loc = ev.location;
     const coords = loc?.position?.coordinates;
     if (!coords || coords.length < 2) continue;
@@ -698,6 +701,7 @@ export async function fetchMajorConcerts() {
   const seen = new Set();
   const list = [];
   for (const ev of json.data || []) {
+    if (isInactiveEvent(ev)) continue;
     const name = ev.name?.fi || ev.name?.en || '';
     const venue = ev.location?.name?.fi || ev.location?.name?.en || 'Helsinki';
     if (!name || seen.has(`${name}|${venue}`)) continue;
