@@ -59,6 +59,8 @@ const state = {
   userPos: null,
   guidance: { action: 'none', spot: null },
   liveSourcesAt: {},
+  extraMobility: { attemptedAt: 0, portsAt: 0, hslAt: 0, pending: false, portArrivals: [], hslDisruptions: [] },
+  trafficRoutes: { key: '', routes: {}, requestedAt: 0, pendingKey: '', disabledUntil: 0 },
   trackPin: localStorage.getItem('taksitutka_track_pin') || '',
   sharePin: localStorage.getItem('taksitutka_share_pin') || '',
   lastSharePushTs: 0,
@@ -679,7 +681,7 @@ function renderHeroAndDriverMode(spots) {
   const kickerText = action === 'stay' ? 'JÄÄ TÄHÄN'
     : action === 'move' ? `AJA TÄNNE · N. ${topSpot.driveMin} MIN`
     : action === 'forecast' ? `Ennuste +${state.timeOffsetHours} h` : 'ASETA SIJAINTI';
-  const when = action === 'move' ? `Saapuessa noin ${topSpot.driveMin} min päästä` : 'Nykyinen alue';
+  const when = action === 'move' ? `Saapuessa noin ${topSpot.driveMin} min päästä (${topSpot.routeSource === 'tomtom' ? 'ruuhka huomioitu' : 'ajoaika arvio'})` : 'Nykyinen alue';
   const note = action === 'location' ? 'Salli GPS tai valitse sijainti kartalta. Tämä on yleisarvio.'
     : action === 'forecast' ? 'Ennuste, ei ajo-ohje.' : `${when} · ${topSpot.primaryReason}`;
   const gainLabel = action === 'move' && Number.isFinite(gain) ? ` · etu ~${Math.round(gain)} €/h` : '';
@@ -1186,6 +1188,16 @@ function renderAlphaRadar() {
     if (easyAlert) easyAlert.hidden = true;
   }
 
+  const official = document.getElementById('official-hsl-disruptions');
+  if (official) {
+    const extra = state.extraMobility;
+    const lines = Date.now() - extra.hslAt <= LIVE_MAX_AGE_MS
+      ? extra.hslDisruptions.filter(alert => alert.label).slice(0, 4)
+      : [];
+    official.hidden = !lines.length;
+    official.textContent = lines.map(alert => `HSL: ${alert.label}`).join(' • ');
+  }
+
   const listEl = document.getElementById('alpha-list');
   listEl.innerHTML = alerts
     .map(
@@ -1495,7 +1507,8 @@ function renderFlightCapacityAndArenas() {
   // Render Flight Capacity Board (Finavia Official OR OpenSky Widebody Estimator)
   const flEl = document.getElementById('flight-capacity-list');
   if (flEl) {
-    const finFlights = state.finavia?.flights || [];
+    const finFlights = freshSignal('finavia', state.finavia?.flights || [])
+      .filter((f) => Date.parse(f.timeIso) >= Date.now() - 35 * 60_000);
     if (finFlights.length > 0) {
       flEl.innerHTML = finFlights
         .slice(0, 6)
@@ -1506,7 +1519,7 @@ function renderFlightCapacityAndArenas() {
               <strong>${escapeHtml(f.flightNo)} (${escapeHtml(f.origin)}) <span class="cap-tag ${f.cls}">${escapeHtml(f.label)}</span></strong>
               <span class="trigger-sub">Konetyyppi: ${escapeHtml(f.acType)}${f.belt ? ` • Hihna ${escapeHtml(f.belt)}` : ''}</span>
             </div>
-            <span class="trigger-time">klo ${f.timeStr}</span>
+            <span class="trigger-time">${f.arrivalSource === 'actual' ? 'Saapui' : 'Arvio / aikataulu'} klo ${f.timeStr}</span>
           </div>
         `
         )
@@ -1803,6 +1816,38 @@ function demandSourceLabel() {
     ? 'Tuoreita datalähteitä mukana' : 'Vain perusarvio · ei tuoretta kysyntädataa';
 }
 
+const ROUTE_REFRESH_MS = 120_000;
+function routeOriginKey(pos) {
+  return pos ? `${pos.lat.toFixed(3)},${pos.lng.toFixed(3)}` : '';
+}
+
+async function refreshTrafficRoutes(pos, shortlist) {
+  const originKey = routeOriginKey(pos);
+  if (!originKey || !shortlist.length || state.timeOffsetHours !== 0 ||
+      !state.shiftActive || state.gpsSource !== 'gps' || document.visibilityState === 'hidden') return;
+  const ids = shortlist.map((spot) => spot.id);
+  const requestKey = `${originKey}:${ids.join(',')}`;
+  const routing = state.trafficRoutes;
+  const now = Date.now();
+  if (routing.pendingKey || now < routing.disabledUntil || now - routing.requestedAt < ROUTE_REFRESH_MS) return;
+  routing.requestedAt = now;
+  routing.pendingKey = requestKey;
+  try {
+    const [lat, lng] = originKey.split(',');
+    const params = new URLSearchParams({ lat, lng, spots: ids.join(',') });
+    const res = await fetch(`/api/traffic-routes?${params}`, { signal: AbortSignal.timeout(5500), cache: 'no-store' });
+    if (!res.ok) return;
+    const payload = await res.json();
+    if (!payload.configured) { routing.disabledUntil = Date.now() + 10 * 60_000; return; }
+    if (!state.shiftActive || routeOriginKey(state.userPos) !== originKey || state.timeOffsetHours !== 0) return;
+    routing.key = originKey;
+    routing.routes = Object.fromEntries((payload.routes || []).filter(r => ids.includes(r.id)).map(r => [r.id, r]));
+    updateDashboard();
+  } catch {
+    // Preserve the clearly labeled distance-based estimate.
+  } finally { routing.pendingKey = ''; }
+}
+
 function updateDashboard() {
   const targetDate = getTargetDate();
   const weatherSlice = getWeatherSliceForDate(targetDate);
@@ -1820,7 +1865,8 @@ function updateDashboard() {
     state.userPos.lat >= 59.98 && state.userPos.lat <= 60.48 &&
     state.userPos.lng >= 24.44 && state.userPos.lng <= 25.40 ? state.userPos : null;
   const freshHsl = state.hslDelayed.filter((vehicle) => Date.now() - vehicle.updatedAt <= 90_000);
-  const allScored = scoreHotspots({
+  const freshPorts = Date.now() - state.extraMobility.portsAt < LIVE_MAX_AGE_MS ? state.extraMobility.portArrivals : [];
+  const scoreInputs = {
     targetDate,
     platform: state.platform,
     vehicleType: state.vehicleType,
@@ -1839,7 +1885,18 @@ function updateDashboard() {
     customCostPerKm: getLiveDynamicCostPerKm(),
     events: isNearLive ? freshSignal('events', state.events) : [],
     userPos: decisionPosition,
-  });
+    portArrivals: isNearLive ? freshPorts : [],
+  };
+  const preliminary = scoreHotspots(scoreInputs);
+  const shortlist = preliminary.filter((spot) => spot.driveMin > 0 && (state.city === 'all' || spot.city === state.city))
+    .sort((a, b) => b.estEurPerHourRaw - a.estEurPerHourRaw).slice(0, 3);
+  const cached = state.trafficRoutes;
+  const usableRoutes = decisionPosition && state.timeOffsetHours === 0 && state.gpsSource === 'gps' &&
+    state.shiftActive && cached.key === routeOriginKey(decisionPosition)
+    ? Object.fromEntries(Object.entries(cached.routes).filter(([, route]) => Date.now() - route.observedAt < 2 * ROUTE_REFRESH_MS))
+    : {};
+  const allScored = Object.keys(usableRoutes).length ? scoreHotspots({ ...scoreInputs, trafficRoutes: usableRoutes }) : preliminary;
+  void refreshTrafficRoutes(decisionPosition, shortlist);
 
   let filtered = [...allScored];
   if (state.city !== 'all') {
@@ -1883,6 +1940,7 @@ function updateDashboard() {
   // Run Quantitative 90-Minute Multi-Horizon Forecast & 2-Step Bellman Optimizer
   state.quantForecast = runQuantitativeForecast({
     nowDate: targetDate,
+    portArrivals: freshPorts,
     platform: state.platform,
     vehicleType: state.vehicleType,
     weather: state.weather,
@@ -1913,7 +1971,25 @@ function updateDashboard() {
   renderTrainsAndPorts(targetDate);
 }
 
+async function refreshExtraMobility() {
+  const extra = state.extraMobility;
+  if (extra.pending || Date.now() - extra.attemptedAt < 60_000) return;
+  extra.pending = true;
+  extra.attemptedAt = Date.now();
+  try {
+    const res = await fetch('/api/mobility-signals', { signal: AbortSignal.timeout(7200), cache: 'no-store' });
+    if (!res.ok) return;
+    const { portArrivals, hslDisruptions } = await res.json();
+    if (Array.isArray(portArrivals)) { extra.portArrivals = portArrivals; extra.portsAt = Date.now(); }
+    if (Array.isArray(hslDisruptions)) { extra.hslDisruptions = hslDisruptions; extra.hslAt = Date.now(); }
+    updateDashboard();
+  } catch {
+    // Existing feeds continue to work if the extra connection fails.
+  } finally { extra.pending = false; }
+}
+
 async function refreshAllLiveData() {
+  void refreshExtraMobility();
   const refreshBtn = document.getElementById('refresh-btn');
   const requestStartedAt = Date.now();
   refreshBtn.style.opacity = '0.6';
@@ -2235,6 +2311,7 @@ function bindEvents() {
       }
       setScreenWakeLock(true);
       startContinuousGps(true);
+      updateDashboard();
     } else {
       startShiftBtn.classList.remove('live');
       startShiftBtn.textContent = 'Aloita vuoro';
@@ -2243,6 +2320,7 @@ function bindEvents() {
         easyShiftBtn.textContent = '▶ Aloita vuoro (GPS päälle)';
       }
       setScreenWakeLock(false);
+      updateDashboard();
     }
   };
   startShiftBtn.addEventListener('click', toggleShift);

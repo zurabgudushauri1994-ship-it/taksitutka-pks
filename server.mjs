@@ -1,7 +1,11 @@
+import { fetchPortArrivals, fetchHslDisruptions } from './mobility-signals.js';
+import { fetchLinkedEventFeed } from './linked-events.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { HOTSPOTS } from './data.js';
+import { createTrafficRouter, parseRouteOrigin } from './traffic-routing.mjs';
 import { parseFinaviaXml } from './finavia.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -291,8 +295,77 @@ async function getLiigaPksGames() {
   return pksGames;
 }
 
+let espooEventCache = null;
+let espooEventPending = null;
+const routingKey = process.env.TOMTOM_API_KEY || '';
+const routingBudget = Math.max(0, Math.min(500, Number(process.env.TOMTOM_DAILY_BUDGET ?? 500) || 0));
+const trafficRouter = createTrafficRouter({ key: routingKey, hotspots: HOTSPOTS, dailyBudget: routingBudget });
+
+function cachedFeed(loader, cacheMs = 60_000) {
+  let latest = null;
+  let pending = null;
+  return async () => {
+    if (latest && Date.now() - latest.at < cacheMs) return latest.value;
+    if (!pending) pending = loader().then((value) => {
+      latest = { at: Date.now(), value };
+      return value;
+    }).finally(() => { pending = null; });
+    return pending;
+  };
+}
+const loadPortArrivals = cachedFeed(fetchPortArrivals, 120_000);
+const loadHslDisruptions = cachedFeed(fetchHslDisruptions);
+
 const server = http.createServer(async (req, res) => {
   const urlPath = (req.url || '/').split('?')[0];
+
+  if (urlPath === '/api/mobility-signals') {
+    const [ports, hsl] = await Promise.allSettled([loadPortArrivals(), loadHslDisruptions()]);
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({
+      portArrivals: ports.status === 'fulfilled' ? ports.value : null,
+      hslDisruptions: hsl.status === 'fulfilled' ? hsl.value : null,
+    }));
+    return;
+  }
+
+  if (urlPath === '/api/espoo-events') {
+    try {
+      const now = Date.now();
+      if (!espooEventCache || now - espooEventCache.at > 120_000) {
+        if (!espooEventPending) {
+          espooEventPending = fetchLinkedEventFeed('espoo').then((events) => {
+            espooEventCache = { at: Date.now(), events };
+            return events;
+          }).finally(() => { espooEventPending = null; });
+        }
+        await espooEventPending;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ events: espooEventCache.events }));
+    } catch {
+      res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ events: [] }));
+    }
+    return;
+  }
+
+  if (urlPath === '/api/traffic-routes') {
+    const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
+    if (req.method !== 'GET' || (req.url || '').length > 512) {
+      res.writeHead(400, headers);
+      res.end(JSON.stringify({ routes: [] }));
+      return;
+    }
+    const params = new URLSearchParams((req.url || '').split('?')[1] || '');
+    const configured = Boolean(routingKey && routingBudget);
+    const origin = parseRouteOrigin(params);
+    const ids = (params.get('spots') || '').split(',').slice(0, 3);
+    const routes = configured && origin ? await trafficRouter(origin, ids) : [];
+    res.writeHead(origin ? 200 : 400, headers);
+    res.end(JSON.stringify({ configured, routes }));
+    return;
+  }
 
   if (urlPath === '/api/planes') {
     try {

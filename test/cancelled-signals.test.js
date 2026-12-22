@@ -19,6 +19,7 @@ const wireEvent = {
   id: 'test-event',
   name: { fi: liveEvent.name },
   location: { name: { fi: liveEvent.venue }, position: { coordinates: [liveEvent.lng, liveEvent.lat] } },
+  start_time: new Date(soon.getTime() - 3_600_000).toISOString(),
   end_time: soon.toISOString(),
 };
 

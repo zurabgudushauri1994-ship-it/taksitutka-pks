@@ -24,7 +24,10 @@ export function parseFinaviaXml(xml, nowMs = Date.now()) {
     const fltnr = tag(blk, 'fltnr');
     const route = tag(blk, 'route_n_1') || tag(blk, 'route_1');
     const sdt = tag(blk, 'sdt');
-    const est = tag(blk, 'est_d') || tag(blk, 'act_d') || sdt;
+    const actual = tag(blk, 'act_d');
+    const estimated = tag(blk, 'est_d');
+    const [est, arrivalSource] = [[actual, 'actual'], [estimated, 'estimated'], [sdt, 'scheduled']]
+      .find(([time]) => Number.isFinite(Date.parse(time))) || ['', 'scheduled'];
     const acType = tag(blk, 'actype');
     const belt = tag(blk, 'b_belt');
     const statuses = ['prt_f', 'prt', 'prt_e', 'prt_s', 'status'].map((name) => tag(blk, name));
@@ -33,13 +36,14 @@ export function parseFinaviaXml(xml, nowMs = Date.now()) {
 
     const estDate = new Date(est);
     const diffMin = (estDate.getTime() - nowMs) / 60000;
-    if (!Number.isFinite(diffMin) || diffMin < -35 || diffMin > 360) continue;
+    if (!Number.isFinite(diffMin) || diffMin < -75 || diffMin > 360) continue;
 
     const cap = estimateSeatsFromAircraft(acType, fltnr);
     flights.push({
       flightNo: fltnr,
       origin: route || 'Kansainvälinen',
       timeIso: est,
+      arrivalSource,
       timeStr: estDate.toLocaleTimeString('fi-FI', { hour: '2-digit', minute: '2-digit' }),
       diffMin: Math.round(diffMin),
       acType: acType || 'A320',
@@ -48,5 +52,8 @@ export function parseFinaviaXml(xml, nowMs = Date.now()) {
       ...cap,
     });
   }
-  return flights.sort((a, b) => a.diffMin - b.diffMin).slice(0, 15);
+  const ranked = flights.sort((a, b) => a.diffMin - b.diffMin);
+  const recent = ranked.filter((f) => f.diffMin < -35);
+  const next = ranked.filter((f) => f.diffMin >= -35);
+  return [...recent.slice(-6), ...next.slice(0, 15)];
 }

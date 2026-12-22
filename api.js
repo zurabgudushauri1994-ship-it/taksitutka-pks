@@ -1,4 +1,4 @@
-import { isInactiveEvent } from './signal-status.js';
+import { fetchLinkedEventFeed, normalizeLinkedEvent, mergeLinkedEvents } from './linked-events.js';
 
 // Reaaliaikaiset avoimen datan haut:
 // 1. Open-Meteo (sää + 15 min sadetutka)
@@ -372,48 +372,19 @@ export async function fetchCameraPresets(stationId) {
 }
 
 export async function fetchHelsinkiEvents() {
-  const url =
-    'https://api.hel.fi/linkedevents/v1/event/?start=today&end=today&page_size=25&include=location&sort=end_time';
-  const res = await fetch(url);
-  if (!res.ok) throw new Error('LinkedEvents error');
-  const json = await res.json();
-
-  const events = [];
-  const seen = new Set();
-  for (const ev of json.data || []) {
-    if (isInactiveEvent(ev)) continue;
-    const loc = ev.location;
-    const coords = loc?.position?.coordinates;
-    if (!coords || coords.length < 2) continue;
-    const [lng, lat] = coords;
-    if (lat < 60.1 || lat > 60.4 || lng < 24.5 || lng > 25.3) continue;
-
-    const name = ev.name?.fi || ev.name?.en || ev.name?.sv || 'Tapahtuma';
-    const venue = loc?.name?.fi || loc?.name?.en || 'Helsinki / PKS';
-    const dedupeKey = `${name}|${venue}`;
-    if (seen.has(dedupeKey)) continue;
-    seen.add(dedupeKey);
-
-    const startTime = ev.start_time ? new Date(ev.start_time) : null;
-    const endTime = ev.end_time ? new Date(ev.end_time) : null;
-
-    events.push({
-      id: ev.id,
-      name,
-      venue,
-      lat,
-      lng,
-      startTime,
-      endTime,
-      timeLabel: endTime
-        ? `Päättyy ${endTime.toLocaleTimeString('fi-FI', { hour: '2-digit', minute: '2-digit' })}`
-        : startTime
-          ? `Alkaa ${startTime.toLocaleTimeString('fi-FI', { hour: '2-digit', minute: '2-digit' })}`
-          : 'Tänään',
-    });
-  }
-
-  return events.slice(0, 18);
+  const sources = await Promise.allSettled([
+    fetchLinkedEventFeed('helsinki'),
+    fetch('/api/espoo-events', { signal: AbortSignal.timeout(4500) }).then(async (res) => {
+      if (!res.ok) throw new Error('Espoo events unavailable');
+      const body = await res.json();
+      return body.events.map((ev) => ({ ...ev,
+        startTime: new Date(ev.startTime),
+        endTime: ev.endTime ? new Date(ev.endTime) : null,
+      }));
+    }),
+  ]);
+  if (sources.every((result) => result.status === 'rejected')) throw new Error('Linked Events unavailable');
+  return mergeLinkedEvents(...sources.filter((result) => result.status === 'fulfilled').map((result) => result.value));
 }
 
 export async function fetchTrafficAnnouncements() {
@@ -700,30 +671,8 @@ export async function fetchMajorConcerts() {
   const res = await fetch(url);
   if (!res.ok) return [];
   const json = await res.json();
-  const seen = new Set();
-  const list = [];
-  for (const ev of json.data || []) {
-    if (isInactiveEvent(ev)) continue;
-    const name = ev.name?.fi || ev.name?.en || '';
-    const venue = ev.location?.name?.fi || ev.location?.name?.en || 'Helsinki';
-    if (!name || seen.has(`${name}|${venue}`)) continue;
-    seen.add(`${name}|${venue}`);
-    const endTime = ev.end_time ? new Date(ev.end_time) : null;
-    const startTime = ev.start_time ? new Date(ev.start_time) : null;
-    list.push({
-      id: ev.id,
-      name,
-      venue,
-      startTime,
-      endTime,
-      timeStr: endTime
-        ? `Loppuu ${endTime.toLocaleTimeString('fi-FI', { hour: '2-digit', minute: '2-digit' })}`
-        : startTime
-          ? `Alkaa ${startTime.toLocaleTimeString('fi-FI', { hour: '2-digit', minute: '2-digit' })}`
-          : 'Tänään',
-    });
-  }
-  return list.slice(0, 8);
+  return mergeLinkedEvents((json.data || []).flatMap((raw) => normalizeLinkedEvent(raw, 'helsinki') || []))
+    .slice(0, 8).map((event) => ({ ...event, timeStr: event.timeLabel }));
 }
 
 // Fintraffic Tiesääasemat: Oikea tienpinnan lämpötila, kitka ja pääkallokeli PKS-alueella
