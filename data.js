@@ -1,3 +1,7 @@
+import { helsinkiParts, localTrafficFactor, transitImpact, weatherForArrival } from './decision-quality.js';
+import { nearbyRain } from './local-weather.js';
+import { isInactiveEvent, isCancelledFlightStatus } from './signal-status.js';
+
 // PKS (Helsinki, Espoo, Vantaa) — Kalibroitu kysyntä-, kilpailu- ja Kate €/h -moottori
 // Korjattu: logistinen pisteytys (ei 99-kattoa), todellinen sykliaika-kate (€/h),
 // kilpailu-/jonotusmalli, vaihtoehtoiskustannus-siirtymä sekä Itä-Helsinki & erilliset satamat.
@@ -13,9 +17,7 @@ export const COST_CONFIG = {
     uber: 0.25,
     all: 0.22,
   },
-  stayBufferEur: 2.0, // < 2 €/h -> jää paikalle
-  moveBufferEurPerHour: 4.0, // >= 4 €/h -> siirry (2–4 €/h -> odota vahvistusta)
-  strongMoveBufferEur: 7.0, // > 7 €/h -> vahva siirtymäsuositus
+  moveBufferEurPerHour: 4.0, // Siirry vasta kun arvioitu etu on vähintään 4 €/h
 };
 
 // Todennäköisyyspainotettu XL-malli (kaikki kyydit eivät ole XL-tilauksia!)
@@ -900,17 +902,22 @@ export function scoreHotspots({
   liigaGames = [],
   finaviaFlights = [],
   queueReports = {}, // { spotId: { level: 'fast'|'normal'|'long', ts: number } }
-  learnedWaits = {}, // { "spotId:bucket": { avgWaitMin: number, count: number } }
   anonNetwork = { totalOnline: 0, drivers: [] },
   customCostPerKm = null, // Laskettu oikeasta live-dieselhinnasta + auton kulutuksesta
+  asOfMs = Date.now(),
+  trafficRoutes = {},
+  portArrivals = [],
+  rainObservations = [],
+  weather = null,
+  trafficSensors = [],
+  hslDisruptions = [],
 }) {
-  const hour = targetDate.getHours();
-  const minute = targetDate.getMinutes();
-  const day = targetDate.getDay();
-  const isWeekendNight = day === 6 || (day === 5 && hour >= 17) || (day === 0 && hour <= 5);
-  const isWeekendDay = day === 0 || day === 6;
+  const activeEvents = events.filter((ev) => !isInactiveEvent(ev));
+  const availableFlights = finaviaFlights.filter((f) =>
+    !f.cancelled && !isCancelledFlightStatus(f.status) && Number.isFinite(f.diffMin)
+  );
 
-  const { boost: weatherBoost, speedFactor, label: weatherLabel } = computeWeatherBoost(
+  const { speedFactor: regionalSpeedFactor } = computeWeatherBoost(
     weatherSlice,
     fmiAlerts,
     plows
@@ -920,6 +927,52 @@ export function scoreHotspots({
 
   // 1. Laske ensin kaikkien alueiden raakakysyntä, odotusaika ja sykliaika-kate (€/h)
   const preliminary = HOTSPOTS.map((spot) => {
+    // 3. Etäisyys & todellinen siirtymäaika (sää hidastaa myös ajonopeutta!)
+    let distanceKm = 0;
+    let driveMin = 0;
+    let directionText = null;
+    let routeSource = 'estimate';
+    const kmBetween = (a,b)=>haversineKm(a.lat,a.lng,b.lat,b.lng);
+    const congestion = targetDate.getTime()-asOfMs<=20*60_000 ? localTrafficFactor(spot,trafficSensors,asOfMs,kmBetween) : 1;
+    if (userPos) {
+      // Kiertokerroin 1.25 Haversinelle (tiet eivät ole linnuntietä!)
+      distanceKm = haversineKm(userPos.lat, userPos.lng, spot.lat, spot.lng) * 1.25;
+      const effectiveSpeedKmh = (distanceKm > 8 ? 44 : 30) * Math.min(regionalSpeedFactor,congestion);
+      driveMin = distanceKm < 0.6 ? 0 : Math.max(2, Math.round((distanceKm / effectiveSpeedKmh) * 60));
+      const route = trafficRoutes[spot.id];
+      if (driveMin > 0 && route?.source === 'tomtom' &&
+          Number.isFinite(route.distanceKm) && route.distanceKm >= 0 &&
+          Number.isFinite(route.durationMin) && route.durationMin >= 0) {
+        distanceKm = route.distanceKm;
+        driveMin = Math.max(1, Math.ceil(route.durationMin));
+        routeSource = 'tomtom';
+      }
+      directionText = bearingToFinnish(userPos.lat, userPos.lng, spot.lat, spot.lng);
+    }
+
+    // Siirtyvä kuski kohtaa kysynnän perillä, ei lähtöhetkellä.
+    const arrivalDate = new Date(targetDate.getTime() + driveMin * 60_000);
+    const observedRain = nearbyRain(spot, arrivalDate.getTime(), rainObservations, asOfMs,
+      (a, b) => haversineKm(a.lat, a.lng, b.lat, b.lng));
+    // Replace the precipitation component with the stronger near-term indication.
+    // Station intensity is mm/h, current forecast precipitation is mm / 15 min.
+    const arrivalWeather = weather ? weatherForArrival(weather,arrivalDate,asOfMs) : weatherSlice;
+    const localWeather = observedRain?.intensityMmH > 0
+      ? { ...arrivalWeather, precipitation: Math.max(arrivalWeather?.precipitation ?? 0, observedRain.intensityMmH / 4) }
+      : arrivalWeather;
+    const { boost: weatherBoost, speedFactor, label: weatherLabel } =
+      computeWeatherBoost(localWeather, fmiAlerts, plows);
+    const {hour,minute,day} = helsinkiParts(arrivalDate);
+    const isWeekendNight = (day === 6 && (hour<=5 || hour>=17)) || (day === 5 && hour >= 17) || (day === 0 && hour <= 5);
+    const isWeekendDay = day === 0 || day === 6;
+    const finaviaSoon = availableFlights.filter((flight) => {
+      const timeMs = Date.parse(flight.timeIso);
+      const eta = (Number.isFinite(timeMs) ? timeMs - arrivalDate.getTime() :
+        flight.diffMin * 60_000 + asOfMs - arrivalDate.getTime()) / 60_000;
+      // Recorded touchdown is not curbside demand. Allow time to clear the terminal.
+      if (flight.arrivalSource) return eta >= -75 && eta <= 25;
+      return eta >= -20 && eta <= 50;
+    });
     const useWeekendCurve = spot.type === 'nightlife' ? isWeekendNight : isWeekendDay;
     let raw = useWeekendCurve ? spot.weekend[hour] : spot.weekday[hour];
     const reasons = [];
@@ -928,14 +981,16 @@ export function scoreHotspots({
     const appliedWeather = spot.type === 'airport' ? Math.round(weatherBoost * 0.45) : weatherBoost;
     raw += appliedWeather;
     if (appliedWeather >= 7) {
-      reasons.push(`Sää nostaa kysyntää: ${weatherLabel}`);
+      const observed = localWeather !== arrivalWeather && localWeather.precipitation > 0.05;
+      reasons.push(observed ? `Lähiasema havaitsee sadetta · arvioitu kysyntävaikutus ${weatherLabel}`
+        : `Sää voi nostaa kysyntää: ${weatherLabel}`);
     }
 
     // VR-kaukojunat (aseman matkustajaosuus huomioitu, ei 3x tuplalaskentaa)
     if (spot.stationCode && trains.length > 0) {
       const stationTrains = trains.filter((t) => {
-        if (t.station !== spot.stationCode) return false;
-        const diffMin = (t.arrivalDate.getTime() - targetDate.getTime()) / 60000;
+        if (t.cancelled || t.station !== spot.stationCode) return false;
+        const diffMin = (t.arrivalDate.getTime() - arrivalDate.getTime()) / 60000;
         return diffMin >= -10 && diffMin <= 45;
       });
       if (stationTrains.length > 0) {
@@ -952,31 +1007,26 @@ export function scoreHotspots({
       }
     }
 
-    // Kehärata (I/P-lentoasemajunat)
-    if (
-      commuterAlerts.length > 0 &&
-      ['hel-airport', 'rautatientori', 'pasila-messukeskus', 'tikkurila', 'myyrmaki', 'kivisto'].includes(spot.id)
-    ) {
-      const hasCancelled = commuterAlerts.some((c) => c.cancelled);
-      raw += hasCancelled ? 16 : 9;
-      reasons.unshift(
-        hasCancelled
-          ? 'Kehäradan lentoasemajuna peruttu — lentomatkustajat tilaavat taksin'
-          : 'Kehäradan lentoasemajunissa myöhästymisiä'
-      );
-    }
+    const transit = transitImpact(spot,arrivalDate.getTime(),asOfMs,hslDisruptions,hslDelayed,commuterAlerts,kmBetween);
+    raw += transit.boost;
+    if(transit.reason) reasons.unshift(transit.reason);
 
     // Lentoasema: realistinen taksitilausennuste (Seats * LoadFactor * DestShare * TaxiShare / GroupSize)
     if (spot.type === 'airport') {
-      const finaviaSoon = finaviaFlights.filter((f) => f.diffMin >= -20 && f.diffMin <= 50);
       if (finaviaSoon.length > 0) {
-        const estOrders = Math.round(
-          finaviaSoon.reduce((sum, f) => sum + ((f.seats || 170) * 0.82 * 0.65 * 0.14) / 1.6, 0)
-        );
+        const estimatedPassengers = finaviaSoon.reduce((sum, flight) => {
+          const time = Date.parse(flight.timeIso);
+          if (!Number.isFinite(time) || !flight.arrivalSource) return sum + (flight.seats || 170);
+          const minutesAfterLanding = (arrivalDate.getTime() - time) / 60_000;
+          // Heuristic, not baggage delivery or observed passenger/ride count.
+          const weight = minutesAfterLanding >= 15 && minutesAfterLanding <= 55 ? 1 : 0.35;
+          return sum + (flight.seats || 170) * weight;
+        }, 0);
+        const estOrders = Math.round((estimatedPassengers * 0.82 * 0.65 * 0.14) / 1.6);
         raw += Math.min(20, Math.round(estOrders * 0.45));
-        reasons.unshift(`Finavia: ${finaviaSoon.length} lentoa (~${estOrders} arvioitua taksitilausta)`);
-      } else if (planes.length > 0) {
-        const descending = planes.filter((p) => p.descending);
+        reasons.unshift(`Finavia: ${finaviaSoon.length} lentoa · noutoikkuna arvio (~${estOrders} taksitilausta)`);
+      } else if (planes.length > 0 && Math.abs(arrivalDate.getTime() - asOfMs) <= 35 * 60_000) {
+        const descending = planes.filter((p) => p.descending && (!Number.isFinite(p.observedAt) || asOfMs-p.observedAt<=120000));
         if (descending.length > 0) {
           const estOrders = Math.round(
             descending.reduce((sum, p) => sum + ((p.seats || 170) * 0.82 * 0.65 * 0.14) / 1.6, 0)
@@ -991,10 +1041,22 @@ export function scoreHotspots({
 
     // Satamat: kapasiteettipainotettu laivaboost (erilliset terminaalit!)
     if (spot.ferryTerminal) {
-      const approachingFerry = ships.find(
-        (s) => s.approaching && (s.isFerry || s.distKm <= 10) && s.portId === spot.id
-      );
-      if (approachingFerry) {
+      const approachingFerry = ships.find((s) => {
+        if (!s.approaching || !s.isFerry || s.portId !== spot.id || !Number.isFinite(s.etaMin)) return false;
+        if(Number.isFinite(s.observedAt) && asOfMs-s.observedAt>180000) return false;
+        const eta = s.etaMin + ((s.observedAt ?? asOfMs) - arrivalDate.getTime()) / 60_000;
+        return eta >= -25 && eta <= 35;
+      });
+      const portArrival = portArrivals.find((item) => {
+        if (item.terminal !== spot.id || !Number.isFinite(item.observedAt) ||
+            asOfMs - item.observedAt > 60 * 60_000 || item.observedAt - asOfMs > 60_000) return false;
+        const eta = (Date.parse(item.arrivalIso) - arrivalDate.getTime()) / 60_000;
+        return eta >= -20 && eta <= 18;
+      });
+      if (portArrival) {
+        raw += portArrival.status === 'arrived' ? 16 : 12;
+        reasons.unshift(`Fintraffic: ${portArrival.label} · ${portArrival.status === 'arrived' ? 'saapunut' : 'arvioitu saapuminen'}`);
+      } else if (approachingFerry) {
         raw += 14;
         reasons.unshift(`AIS-tutka: ${approachingFerry.name} ${approachingFerry.distKm} km (ETA ~${approachingFerry.etaMin} min)`);
       } else {
@@ -1007,7 +1069,7 @@ export function scoreHotspots({
         if (activeWave) {
           const paxBoost = Math.round(8 + (activeWave.pax / 2200) * 8);
           raw += paxBoost;
-          reasons.push(`Laiva-aalto: ${activeWave.label}`);
+          reasons.push(`Tyypillinen laiva-aalto (ei livevahvistusta): ${activeWave.label}`);
         }
       }
     }
@@ -1016,7 +1078,7 @@ export function scoreHotspots({
     if (liigaGames.length > 0) {
       const gameHere = liigaGames.find((g) => g.spotId === spot.id);
       if (gameHere) {
-        const minsToExit = Math.round((new Date(gameHere.exitIso).getTime() - targetDate.getTime()) / 60000);
+        const minsToExit = Math.round((new Date(gameHere.exitIso).getTime() - arrivalDate.getTime()) / 60000);
         if (minsToExit >= -35 && minsToExit <= 50) {
           raw += 22;
           reasons.unshift(
@@ -1027,15 +1089,23 @@ export function scoreHotspots({
     }
 
     // Tapahtumat (sisältää myös päättymisen jälkeisen 25 min purun, ei putoa heti nollaan)
-    const nearbyEvents = events.filter((ev) => ev.lat && ev.lng && haversineKm(spot.lat, spot.lng, ev.lat, ev.lng) <= 2.0);
+    const nearbyEvents = activeEvents.filter((ev) => {
+      if (!ev.lat || !ev.lng || haversineKm(spot.lat, spot.lng, ev.lat, ev.lng) > 2.0) return false;
+      const start = ev.startTime?.getTime();
+      const end = ev.endTime?.getTime();
+      const at = arrivalDate.getTime();
+      if (Number.isFinite(end) && end < at - 25 * 60_000) return false;
+      if (Number.isFinite(start) && start > at + 45 * 60_000) return false;
+      return Number.isFinite(start) || Number.isFinite(end);
+    });
     const endingSoon = nearbyEvents.find((ev) => {
       if (!ev.endTime) return false;
-      const diffMin = (ev.endTime.getTime() - targetDate.getTime()) / 60000;
+      const diffMin = (ev.endTime.getTime() - arrivalDate.getTime()) / 60000;
       return diffMin >= -25 && diffMin <= 45;
     });
     if (endingSoon) {
-      const minsLeft = Math.round((endingSoon.endTime.getTime() - targetDate.getTime()) / 60000);
-      raw += 12;
+      const minsLeft = Math.round((endingSoon.endTime.getTime() - arrivalDate.getTime()) / 60000);
+      raw += Math.max(0,12-(liigaGames.some(g=>g.spotId===spot.id && Math.abs(Date.parse(g.exitIso)-endingSoon.endTime.getTime())<=45*60_000)?12:0));
       reasons.unshift(
         minsLeft <= 0
           ? `Tapahtuma purkautuu nyt: ${endingSoon.name}`
@@ -1043,19 +1113,6 @@ export function scoreHotspots({
       );
     } else if (nearbyEvents.length > 0) {
       raw += Math.min(7, 3 + nearbyEvents.length * 2);
-    }
-
-    // HSL myöhässä (korjattu: vain merkittävät >= 8 min myöhästymiset tai metro/juna)
-    if (hslDelayed.length > 0) {
-      const seriousDelays = hslDelayed.filter(
-        (v) =>
-          (v.lateMin >= 8 || v.mode === 'metro' || v.mode === 'train') &&
-          haversineKm(spot.lat, spot.lng, v.lat, v.lng) <= 2.0
-      );
-      if (seriousDelays.length >= 2) {
-        raw += Math.min(12, 4 + seriousDelays.length * 2);
-        reasons.push(`${seriousDelays.length} HSL-vuoroa pahasti myöhässä lähistöllä`);
-      }
     }
 
     // Aamulento- & hotelli-ikkunat
@@ -1106,29 +1163,17 @@ export function scoreHotspots({
       herdFactor += isWeekendNight ? 0.2 : 0.1;
     }
     // Huonolla talvikelillä osa kuskeista jää kotiin -> hieman vähemmän kilpailua suhteessa kysyntään
-    if (weatherBoost >= 12) herdFactor *= 0.9;
+    // Do not infer falling taxi supply from precipitation alone.
 
     const demandFactor = Math.max(0.45, 1.55 - (score / 100) * 1.05);
     let expectedWaitMin = Math.round(spot.baseWaitMin * herdFactor * demandFactor);
 
-    // Vahvistettu tapahtumapohjainen oppiminen (ei sokea GPS-pysähdys!):
-    // Bayes-painotus n/(n+6), ja epäonnistuneet odotukset ("Lähdin ilman kyytiä") kasvattavat odotusarviota!
-    const timeBucket = hour < 6 ? 'night' : hour < 12 ? 'morning' : hour < 18 ? 'day' : 'evening';
-    const learnedEntry = learnedWaits[`${spot.id}:${timeBucket}`] || learnedWaits[spot.id];
-    let learnedCount = 0;
-    if (learnedEntry && learnedEntry.count > 0) {
-      learnedCount = learnedEntry.count;
-      const w = learnedCount / (learnedCount + 6);
-      const censoredPenalty = (learnedEntry.failedCount || 0) * 2.5;
-      expectedWaitMin = Math.round(expectedWaitMin * (1 - w) + (learnedEntry.avgWaitMin + censoredPenalty) * w);
-    }
-
     const qRep = queueReports[spot.id];
     let queueNote = null;
     if (qRep && qRep.ts) {
-      const ageMin = (Date.now() - qRep.ts) / 60000;
+      const ageMin = (arrivalDate.getTime() - qRep.ts) / 60000;
       const weight = Math.exp(-ageMin / 15);
-      if (weight > 0.15) {
+      if (ageMin >= 0 && weight > 0.15) {
         const targetWait = qRep.level === 'fast' ? 5 : qRep.level === 'long' ? 35 : 14;
         expectedWaitMin = Math.round(expectedWaitMin * (1 - weight) + targetWait * weight);
         if (qRep.level === 'long') herdFactor = Math.max(herdFactor, 1.6);
@@ -1149,28 +1194,16 @@ export function scoreHotspots({
 
     // Arvioitu muiden taksien määrä & ruuhkataso (Vähän / Normaali / Paljon takseja)
     const taxiSupplyIndex = Math.round(Math.min(100, Math.max(10, herdFactor * 52 + (expectedWaitMin - 8) * 1.4)));
-    let taxiCrowding = { level: 'low', label: 'Vähän takseja', color: '#30d158' };
+    let taxiCrowding = { level: 'low', label: 'Arvio: vähäinen kilpailu', color: '#30d158' };
     if (taxiSupplyIndex >= 72 || expectedWaitMin >= 16) {
-      taxiCrowding = { level: 'high', label: 'Paljon takseja', color: '#ff453a' };
+      taxiCrowding = { level: 'high', label: 'Arvio: kova kilpailu', color: '#ff453a' };
     } else if (taxiSupplyIndex >= 50 || expectedWaitMin >= 10) {
-      taxiCrowding = { level: 'med', label: 'Norm. takseja', color: '#ff9f0a' };
-    }
-
-    // 3. Etäisyys & todellinen siirtymäaika (sää hidastaa myös ajonopeutta!)
-    let distanceKm = 0;
-    let driveMin = 0;
-    let directionText = null;
-    if (userPos) {
-      // Kiertokerroin 1.25 Haversinelle (tiet eivät ole linnuntietä!)
-      distanceKm = haversineKm(userPos.lat, userPos.lng, spot.lat, spot.lng) * 1.25;
-      const effectiveSpeedKmh = (distanceKm > 8 ? 44 : 30) * speedFactor;
-      driveMin = distanceKm < 0.6 ? 0 : Math.max(2, Math.round((distanceKm / effectiveSpeedKmh) * 60));
-      directionText = bearingToFinnish(userPos.lat, userPos.lng, spot.lat, spot.lng);
+      taxiCrowding = { level: 'med', label: 'Arvio: normaali kilpailu', color: '#ff9f0a' };
     }
 
     // 4. KORJATTU SYKLIAIKA-KATE (€/h) — ALV 13,5 % (2026) + todennäköisyyspainotettu XL-hinta + ei keinotekoista 4 € lattiaa!
-    const paidTripMin = Math.round(spot.paidTripMin / speedFactor);
-    const pickupMin = Math.round((spot.pickupMin + (isXl ? 1 : 0)) / speedFactor); // ison porukan kyytiin nousu +1 min
+    const paidTripMin = Math.round(spot.paidTripMin / Math.min(speedFactor,congestion));
+    const pickupMin = Math.round((spot.pickupMin + (isXl ? 1 : 0)) / Math.min(speedFactor,congestion)); // ison porukan kyytiin nousu +1 min
     const totalCycleMin = driveMin + expectedWaitMin + pickupMin + paidTripMin + spot.recoveryMin;
     const stayCycleMin = expectedWaitMin + pickupMin + paidTripMin + spot.recoveryMin;
 
@@ -1210,12 +1243,16 @@ export function scoreHotspots({
     // Monisignaali-luottamus & trendi
     let activeSignals = 1;
     if (appliedWeather >= 5) activeSignals++;
-    if (spot.stationCode && trains.some((t) => t.station === spot.stationCode)) activeSignals++;
-    if (spot.type === 'airport' && (planes.some((p) => p.descending) || finaviaFlights.length > 0)) activeSignals += 2;
-    if (spot.ferryTerminal && ships.some((s) => s.approaching && s.portId === spot.id)) activeSignals += 2;
+    if (spot.stationCode && trains.some((t) => !t.cancelled && t.station === spot.stationCode &&
+      Math.abs(t.arrivalDate.getTime() - arrivalDate.getTime()) <= 45 * 60_000)) activeSignals++;
+    if (spot.type === 'airport' && (planes.some((p) => p.descending && Math.abs(arrivalDate.getTime()-asOfMs)<=35*60_000) || finaviaSoon.length > 0)) activeSignals += 2;
+    if (spot.ferryTerminal && portArrivals.some(a=>a.terminal===spot.id && Math.abs(Date.parse(a.arrivalIso)-arrivalDate.getTime())<=20*60_000 && asOfMs-a.observedAt<=60*60_000)) activeSignals += 2;
+    else if (spot.ferryTerminal && ships.some((s) => s.approaching && s.portId === spot.id)) activeSignals += 1;
     if (nearbyEvents.length > 0) activeSignals++;
-    if (qRep) activeSignals += 2;
-    const confidence = Math.min(96, 58 + activeSignals * 7);
+    if (queueNote) activeSignals += 2;
+    if(transit.boost) activeSignals++;
+    if(congestion<1) reasons.push('LAM: lähialueen havaittu hidastuminen (ajankustannus)');
+    const confidence = Math.min(96, 58 + activeSignals * 7); // legacy internal index, NOT a calibrated probability
 
     const nextHour = (hour + 1) % 24;
     const nextCurveBase = useWeekendCurve ? spot.weekend[nextHour] : spot.weekday[nextHour];
@@ -1251,11 +1288,9 @@ export function scoreHotspots({
       expectedWaitMin,
       maxProfitableWaitMin,
       queueNote,
-      learnedCount,
       taxiSupplyIndex,
       taxiCrowding,
       networkFreeHere,
-      driverVacuum: false,
       totalCycleMin,
       stayCycleMin,
       pickupMin,
@@ -1275,6 +1310,7 @@ export function scoreHotspots({
       appRanking,
       distanceKm: userPos ? distanceKm : null,
       driveMin: userPos ? driveMin : null,
+      routeSource,
       directionText,
       isAlreadyHere: false,
       returnTip,
@@ -1286,72 +1322,7 @@ export function scoreHotspots({
     };
   });
 
-  // 1b. KUSKITYHJIÖ-ALGORITMI (Anti-Herd Vacuum):
-  // Kun satamat, lentoasema tai jäähalli imevät muut taksit jonottamaan (Paljon takseja),
-  // viereiset alueet tyhjenevät vapaista takseista -> nopeampi kyyti & parempi Kate €/h!
-  const magnetMap = {
-    'hel-airport': ['tikkurila', 'jumbo-aviapolis', 'kivisto', 'malmi'],
-    lansisatama: ['ruoholahti', 'punavuori-eira', 'kamppi-keskusta'],
-    olympiaterminaali: ['kruununhaka-hotellit', 'punavuori-eira'],
-    katajanokka: ['kruununhaka-hotellit', 'kalasatama-redi'],
-    'rautatientori': ['pasila-messukeskus', 'kallio-hakaniemi', 'ruoholahti'],
-    'metro-areena': ['tapiola', 'otaniemi', 'keilaniemi'],
-  };
-
-  const crowdedMagnets = preliminary.filter(
-    (s) => magnetMap[s.id] && (s.taxiCrowding.level === 'high' || s.expectedWaitMin >= 16)
-  );
-  for (const mag of crowdedMagnets) {
-    for (const neighborId of magnetMap[mag.id]) {
-      const nb = preliminary.find((x) => x.id === neighborId);
-      if (!nb || nb.taxiCrowding.level === 'high' || nb.driverVacuum) continue;
-      nb.driverVacuum = true;
-      const oldWait = nb.expectedWaitMin;
-      nb.expectedWaitMin = Math.max(3, Math.round(nb.expectedWaitMin * 0.82));
-      const waitDelta = oldWait - nb.expectedWaitMin;
-      // Lasketaan kate uudelleen todellisesta sykliajasta (ei mielivaltaista *1.08 kerrointa!)
-      nb.totalCycleMin = Math.max(12, nb.totalCycleMin - waitDelta);
-      nb.stayCycleMin = Math.max(12, nb.stayCycleMin - waitDelta);
-      nb.estEurPerHourRaw = Math.max(-15, (60 * nb.netContributionMove) / nb.totalCycleMin);
-      nb.stayEurPerHourRaw = Math.max(-15, (60 * nb.netContributionStay) / nb.stayCycleMin);
-      nb.estEurPerHour = Math.round(nb.estEurPerHourRaw);
-      nb.stayEurPerHour = Math.round(nb.stayEurPerHourRaw);
-      nb.copilotScore = nb.estEurPerHourRaw;
-      nb.taxiCrowding = { level: 'low', label: '💎 Kuskityhjiö', color: '#30d158' };
-      nb.reasons.unshift(`💎 Kuskityhjiö: muut taksit jonottavat kohteessa ${mag.shortName}`);
-      nb.primaryReason = nb.reasons[0];
-    }
-  }
-
-  // 2. Puhdas 60 min nettokatevertailu (EI raakakate-ohitusta, joka voisi suositella tappiollista siirtymää!)
-  // Päätösrajat: < 2 €/h = jää paikalle, 2–4 €/h = odota vahvistusta, 4–7 €/h = siirry, > 7 €/h = vahva siirtymäsuositus
-  if (userPos && preliminary.length > 0) {
-    const nearest = [...preliminary].sort((a, b) => (a.distanceKm ?? 999) - (b.distanceKm ?? 999))[0];
-    const bestOverall = [...preliminary].sort((a, b) => b.estEurPerHourRaw - a.estEurPerHourRaw)[0];
-
-    if (nearest && nearest.distanceKm <= 2.0 && bestOverall) {
-      const gainEurPerHour = bestOverall.estEurPerHourRaw - nearest.stayEurPerHourRaw;
-      if (gainEurPerHour < COST_CONFIG.moveBufferEurPerHour) {
-        nearest.isAlreadyHere = true;
-        nearest.copilotScore = bestOverall.estEurPerHourRaw + 1;
-        nearest.estEurPerHourRaw = nearest.stayEurPerHourRaw;
-        nearest.estEurPerHour = nearest.stayEurPerHour;
-        if (gainEurPerHour >= COST_CONFIG.stayBufferEur && bestOverall.id !== nearest.id) {
-          nearest.reasons.unshift(
-            `🟡 Pieni ero (+${gainEurPerHour.toFixed(1)} €/h kohteeseen ${bestOverall.shortName}) — odota vielä vahvistusta`
-          );
-          nearest.primaryReason = nearest.reasons[0];
-        }
-      } else if (bestOverall.id !== nearest.id) {
-        const prefix = gainEurPerHour >= COST_CONFIG.strongMoveBufferEur ? '🚀 Vahva siirtymäsuositus' : '➡️ Kannattaa siirtyä';
-        bestOverall.reasons.unshift(
-          `${prefix}: +${gainEurPerHour.toFixed(1)} €/h parempi nettokate kuin ${nearest.shortName} (ajokulujen jälkeen)`
-        );
-        bestOverall.primaryReason = bestOverall.reasons[0];
-      }
-    }
-  }
-
+  // Do not infer the crowd in neighbouring zones from an estimated queue.
   return preliminary;
 }
 
@@ -1365,8 +1336,7 @@ export function buildShiftComparison(targetDate, weatherSlice = null, vehicleTyp
     { label: '17–02', start: 17 },
   ];
 
-  const day = targetDate.getDay();
-  const isWeekend = day === 0 || day === 6;
+  const {day} = helsinkiParts(targetDate);
   const isXl = vehicleType === 'xl';
   const feeRate = COST_CONFIG.platformFees[platform] ?? COST_CONFIG.platformFees.all;
   const costPerKm = isXl ? COST_CONFIG.xlVariableCostPerKm : COST_CONFIG.variableCostPerKm;
@@ -1376,6 +1346,8 @@ export function buildShiftComparison(targetDate, weatherSlice = null, vehicleTyp
     let sumEur = 0;
     for (let i = 0; i < 9; i++) {
       const h = (sh.start + i) % 24;
+      const shiftDay = (day + Math.floor((sh.start+i)/24))%7;
+      const isWeekend = shiftDay===0 || shiftDay===6;
       const hourRates = HOTSPOTS.map((spot) => {
         const xlProf = isXl ? getXlGroupProfile(spot, h, isWeekend && (h >= 21 || h <= 4)) : null;
         const raw = (isWeekend ? spot.weekend[h] : spot.weekday[h]) + boost * 0.6 + (xlProf ? xlProf.demandBoost : 0);
@@ -1444,7 +1416,7 @@ export function buildAlphaAlerts({
   }
 
   const exitEvent = events.find((ev) => {
-    if (!ev.endTime) return false;
+    if (isInactiveEvent(ev) || !ev.endTime) return false;
     const diff = (ev.endTime.getTime() - nowMs) / 60000;
     return diff >= -20 && diff <= 45;
   });
@@ -1505,8 +1477,8 @@ export function buildAlphaAlerts({
     alerts.push({
       severity: 'info',
       icon: '📡',
-      title: 'Tilanne normaali — optimoidaan Kate €/h',
-      detail: 'Ei kriittisiä joukkoliikenne- tai tapahtumapiikkejä juuri nyt.',
+      title: 'Ei vahvistettuja poikkeamia käytettävissä',
+      detail: 'Tietolähteet voivat olla puutteellisia. Perusarvio ei ole havaittu tilausmäärä.',
       targetId: 'pasila-messukeskus',
       badge: 'LIVE',
     });
@@ -1516,7 +1488,7 @@ export function buildAlphaAlerts({
 }
 
 export function buildShiftStrategy(targetDate, topSpot) {
-  const h = targetDate.getHours();
+  const {hour:h} = helsinkiParts(targetDate);
   if (h >= 0 && h < 4) {
     return 'Yövuoro: Lyhyt sykliaika (Kamppi/Kallio/Pasila) voittaa pitkän jonotuksen. Klo 04:30 siirry aamulentoihin.';
   }
@@ -1557,6 +1529,8 @@ export function runQuantitativeForecast({
   liigaGames = [],
   finaviaFlights = [],
   queueReports = {},
+  portArrivals = [],
+  rainObservations = [], hslDisruptions = [], trafficSensors = [], customCostPerKm = null, trafficRoutes = {}, asOfMs=Date.now(),
 }) {
   const horizons = [0, 15, 30, 45, 60, 90];
   const pad = (n) => String(n).padStart(2, '0');
@@ -1564,52 +1538,14 @@ export function runQuantitativeForecast({
   // Evaluate all 30 zones at each future horizon
   const snapshots = horizons.map((minOffset) => {
     const tDate = new Date(nowDate.getTime() + minOffset * 60000);
-    const isoKey = `${tDate.getFullYear()}-${pad(tDate.getMonth() + 1)}-${pad(tDate.getDate())}T${pad(tDate.getHours())}`;
-    const weatherSlice =
-      minOffset === 0
-        ? weather?.current || null
-        : weather?.hourlyMap?.get(isoKey) || weather?.current || null;
-
-    const spots = scoreHotspots({
-      targetDate: tDate,
-      platform,
-      vehicleType,
-      weatherSlice,
-      trains,
-      events,
-      userPos: minOffset <= 30 ? userPos : null,
-      planes,
-      ships,
-      commuterAlerts: minOffset <= 45 ? commuterAlerts : [],
-      hslDelayed: minOffset <= 30 ? hslDelayed : [],
-      plows: minOffset <= 60 ? plows : [],
-      fmiAlerts,
-      liigaGames,
-      finaviaFlights,
-      queueReports: minOffset <= 30 ? queueReports : {},
-    });
-
-    // Gaussian wave boost for exact future timing (+30..45m after descending planes, +15m after ferry ETA)
-    const descPlanes = planes.filter((p) => p.descending);
-    const byId = new Map();
-    spots.forEach((s) => {
-      let evEur = s.estEurPerHour;
-      if (s.id === 'hel-airport' && descPlanes.length > 0) {
-        // Gaussian peak at +35 min after live approach detection
-        const gauss = Math.exp(-Math.pow((minOffset - 35) / 18, 2));
-        evEur = Math.round(evEur + gauss * Math.min(7, descPlanes.length * 1.8));
-      }
-      if (s.ferryTerminal) {
-        const ferry = ships.find((sh) => sh.approaching && sh.portId === s.id && sh.etaMin);
-        if (ferry) {
-          const peakMin = ferry.etaMin + 12;
-          const gauss = Math.exp(-Math.pow((minOffset - peakMin) / 15, 2));
-          evEur = Math.round(evEur + gauss * 6);
-        }
-      }
-      byId.set(s.id, { ...s, evEur });
-    });
-
+    const spots = scoreHotspots({targetDate:tDate,platform,vehicleType,weather,
+      trains,events,userPos: minOffset===0?userPos:null,
+      trafficRoutes:minOffset===0?trafficRoutes:{},planes,ships,
+      commuterAlerts,hslDelayed,plows:minOffset<=60?plows:[],fmiAlerts,
+      liigaGames,finaviaFlights,portArrivals,rainObservations,hslDisruptions,
+      trafficSensors:minOffset<=15?trafficSensors:[],customCostPerKm,asOfMs,
+      queueReports:minOffset<=30?queueReports:{}});
+    const byId = new Map(spots.map(s=>[s.id,{...s,evEur:s.stayEurPerHour}]));
     return { minOffset, tDate, byId };
   });
 
@@ -1625,15 +1561,15 @@ export function runQuantitativeForecast({
         : spotNow.driveMin < 22
           ? 1
           : 2;
-    const arrivalEv = series[arrivalIdx];
+    const arrivalEv = Math.round(spotNow.estEurPerHourRaw);
     const peakFuture = Math.max(...series.slice(1));
-    const peakHorizonMin = horizons[series.indexOf(peakFuture)];
+    const peakHorizonMin = horizons[1 + series.slice(1).indexOf(peakFuture)];
     const momentum = series[2] - series[0]; // +30 min vs now
 
     // Alustava arviohaarukka (kalibroidaan toteutuneella ajodatalla)
     const baseSigma = spotNow.type === 'airport' || spotNow.ferryTerminal ? 7.5 : 4.5;
     const sigma = Math.max(2.5, Math.round((baseSigma - Math.min(3, spotNow.activeSignals) * 0.45) * 10) / 10);
-    const p10 = Math.max(0, Math.round(arrivalEv - 1.28 * sigma));
+    const p10 = Math.round(arrivalEv - 1.28 * sigma);
     const p90 = Math.round(arrivalEv + 1.28 * sigma);
 
     trajectories.push({
@@ -1652,6 +1588,7 @@ export function runQuantitativeForecast({
       p10,
       p90,
       bestApp: spotNow.appRanking[0]?.label || 'Bolt',
+      driveMin:spotNow.driveMin, distanceKm:spotNow.distanceKm,
     });
   }
 
@@ -1667,28 +1604,32 @@ export function runQuantitativeForecast({
   // 2-Step Bellman Dynamic Programming Optimizer (Step 1: 0..45m, Step 2: 45..90m minus real XL/standard transfer cost)
   let bestChain = null;
   const bellmanCostPerKm = vehicleType === 'xl' ? COST_CONFIG.xlVariableCostPerKm : COST_CONFIG.variableCostPerKm;
-  const candidates = trajectories.slice(0, 15);
+  const candidates = userPos ? [...trajectories].sort((a,b)=>b.arrivalEv-a.arrivalEv).slice(0,15) : [];
   for (const leg1 of candidates) {
     const leg1Rate = (leg1.series[0] + leg1.series[1] + leg1.series[2]) / 3;
-    const leg1Profit = (leg1Rate * 45) / 60;
+    const initialMin=leg1.driveMin??0;
+    if(initialMin>=45) continue;
+    const leg1Profit = (leg1Rate * (45-initialMin)) / 60 - (leg1.distanceKm??0)*(customCostPerKm??bellmanCostPerKm);
 
     for (const leg2 of candidates) {
       const leg2Rate = (leg2.series[3] + leg2.series[4] + leg2.series[5]) / 3;
       const moveKm = leg1.id === leg2.id ? 0 : haversineKm(leg1.lat, leg1.lng, leg2.lat, leg2.lng) * 1.25;
       const moveMin = leg1.id === leg2.id ? 0 : Math.round((moveKm / 36) * 60);
+      if(moveMin>=45) continue;
       const effectiveLeg2Min = Math.max(0, 45 - moveMin);
-      const leg2Profit = (leg2Rate * effectiveLeg2Min) / 60 - moveKm * bellmanCostPerKm;
+      const leg2Profit = (leg2Rate * effectiveLeg2Min) / 60 - moveKm * (customCostPerKm??bellmanCostPerKm);
       const total90Profit = leg1Profit + leg2Profit;
 
-      if (!bestChain || total90Profit > bestChain.total90Profit) {
+      if (!bestChain || total90Profit > bestChain.rawProfit) {
         bestChain = {
           leg1,
           leg2,
+          rawProfit:total90Profit,
           leg1Rate: Math.round(leg1Rate),
           leg2Rate: Math.round(leg2Rate),
           moveMin,
           total90Profit: Math.round(total90Profit),
-          p10Total: Math.max(0, Math.round(total90Profit - 1.28 * Math.sqrt(leg1.sigma ** 2 + leg2.sigma ** 2) * 1.1)),
+          p10Total: Math.round(total90Profit - 1.28 * Math.sqrt(leg1.sigma ** 2 + leg2.sigma ** 2) * 1.1),
           p90Total: Math.round(total90Profit + 1.28 * Math.sqrt(leg1.sigma ** 2 + leg2.sigma ** 2) * 1.1),
         };
       }

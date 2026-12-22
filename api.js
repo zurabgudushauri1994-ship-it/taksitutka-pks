@@ -1,5 +1,7 @@
+import { fetchLinkedEventFeed, normalizeLinkedEvent, mergeLinkedEvents } from './linked-events.js';
+
 // Reaaliaikaiset avoimen datan haut:
-// 1. Open-Meteo (sää + 15 min sadetutka)
+// 1. Open-Meteo (sää + 15 min sade-ennuste)
 // 2. Fintraffic Digitraffic Rail (VR-kaukojunat + Kehäradan I/P-lentoasemajunien häiriöt)
 // 3. OpenSky Network (Helsinki-Vantaan live ilmatilatutka)
 // 4. Fintraffic Marine AIS (Helsingin live laivatutka)
@@ -40,13 +42,14 @@ export async function fetchWeather() {
     `&minutely_15=precipitation,snowfall` +
     `&forecast_minutely_15=8` +
     `&hourly=temperature_2m,precipitation,snowfall,weather_code,wind_speed_10m` +
-    `&forecast_days=2&timezone=Europe%2FHelsinki`;
+    `&forecast_days=2&timezone=GMT`;
 
-  const res = await fetch(url);
+  const res = await fetch(url,{signal:AbortSignal.timeout(8000)});
   if (!res.ok) throw new Error('Open-Meteo error');
   const data = await res.json();
 
   const current = {
+    observedAt:Date.parse(data.current.time+'Z'),
     temp: Math.round(data.current.temperature_2m * 10) / 10,
     precipitation: data.current.precipitation || 0,
     snowfall: data.current.snowfall || 0,
@@ -55,12 +58,13 @@ export async function fetchWeather() {
     icon: weatherCodeToIcon(data.current.weather_code ?? 0),
   };
 
-  // 15-minute incoming precipitation radar (next 2 hours)
+  // 15-minute precipitation forecast (next 2 hours)
   const minutely15 = [];
   if (data.minutely_15?.time) {
     data.minutely_15.time.forEach((t, idx) => {
       minutely15.push({
-        time: t,
+        time: new Date(t+'Z').toLocaleTimeString('fi-FI',{timeZone:'Europe/Helsinki',hour:'2-digit',minute:'2-digit'}),
+        timeMs: Date.parse(t+'Z'),
         precip: data.minutely_15.precipitation?.[idx] || 0,
         snow: data.minutely_15.snowfall?.[idx] || 0,
       });
@@ -70,7 +74,7 @@ export async function fetchWeather() {
   const hourlyMap = new Map();
   if (data.hourly?.time) {
     data.hourly.time.forEach((t, idx) => {
-      hourlyMap.set(t.slice(0, 13), {
+      hourlyMap.set(Date.parse(t+'Z'), {
         temp: Math.round(data.hourly.temperature_2m[idx] * 10) / 10,
         precipitation: data.hourly.precipitation[idx] || 0,
         snowfall: data.hourly.snowfall[idx] || 0,
@@ -81,7 +85,7 @@ export async function fetchWeather() {
     });
   }
 
-  return { current, minutely15, hourlyMap };
+  return { current, minutely15, hourlyMap, receivedAt:Date.now() };
 }
 
 export async function fetchLiveTrains() {
@@ -98,7 +102,7 @@ export async function fetchLiveTrains() {
       const res = await fetch(url, {
         headers: { 'Digitraffic-User': 'TaksitutkaPKS/1.0' },
       });
-      if (!res.ok) return [];
+      if (!res.ok) throw new Error(`Rail ${st.code} HTTP ${res.status}`);
       const data = await res.json();
       return data
         .map((train) => {
@@ -106,7 +110,7 @@ export async function fetchLiveTrains() {
             (r) => r.stationShortCode === st.code && r.type === 'ARRIVAL'
           );
           if (!row) return null;
-          const timeIso = row.liveEstimateTime || row.scheduledTime;
+          const timeIso = row.actualTime || row.liveEstimateTime || row.scheduledTime;
           const arrivalDate = new Date(timeIso);
           const timeStr = arrivalDate.toLocaleTimeString('fi-FI', {
             hour: '2-digit',
@@ -128,6 +132,8 @@ export async function fetchLiveTrains() {
         .filter(Boolean);
     })
   );
+
+  if (results.every((result) => result.status === 'rejected')) throw new Error('Rail data unavailable');
 
   results.forEach((r) => {
     if (r.status === 'fulfilled') allTrains.push(...r.value);
@@ -151,14 +157,15 @@ export async function fetchAirportCommuterAlerts() {
 
   const disrupted = [];
   for (const train of data) {
-    const row = train.timeTableRows?.find((r) => r.stationShortCode === 'LEN');
+    const row = train.timeTableRows?.find((r) => r.stationShortCode === 'LEN' && r.type==='ARRIVAL');
     if (!row) continue;
     const lateMin = row.differenceInMinutes || 0;
     const cancelled = Boolean(train.cancelled || row.cancelled);
     if (cancelled || lateMin >= 6) {
-      const timeIso = row.liveEstimateTime || row.scheduledTime;
+      const timeIso = row.actualTime || row.liveEstimateTime || row.scheduledTime;
       disrupted.push({
         id: `${train.commuterLineID || 'I/P'}-${train.trainNumber}`,
+        timeIso,
         line: train.commuterLineID || 'I/P',
         cancelled,
         lateMin,
@@ -198,17 +205,24 @@ export async function fetchOpenSkyPlanes() {
       const lng = s[5];
       const lat = s[6];
       if (lat == null || lng == null) return null;
+      const observedAt=Number(s[3])*1000;
+      if(!Number.isFinite(observedAt)||observedAt>Date.now()+60000||Date.now()-observedAt>120000) return null;
       const onGround = Boolean(s[8]);
       const altMeters = s[7] ?? s[13] ?? 0;
       const velMs = s[9] || 0;
       const heading = s[10] || 0;
       const vertRate = s[11] || 0;
       const callsign = (s[1] || 'LENTO').trim();
-      const descending = !onGround && altMeters < 4800 && vertRate < -1.2;
+      const north=(60.3172-lat)*111, east=(24.9633-lng)*55;
+      const toAirport=Math.atan2(east,north)*180/Math.PI;
+      const angularDiff=Math.abs(((heading-toAirport+540)%360)-180);
+      const descending = !onGround && altMeters>0 && altMeters < 4800 && vertRate < -1.2 &&
+        Math.hypot(north,east)<30 && Number.isFinite(s[10]) && angularDiff<65;
       const cap = classifyCallsignCapacity(callsign);
 
       return {
         icao24: s[0],
+        observedAt,
         callsign,
         country: s[2] || '',
         lat,
@@ -239,6 +253,8 @@ export async function fetchMarineAIS() {
 
   const ships = [];
   for (const feat of data.features || []) {
+    const observedAt=Number(feat.properties?.timestampExternal);
+    if(!Number.isFinite(observedAt)||observedAt>Date.now()+60000||Date.now()-observedAt>180000) continue;
     const mmsi = feat.mmsi;
     const coords = feat.geometry?.coordinates;
     if (!coords || coords.length < 2) continue;
@@ -263,6 +279,7 @@ export async function fetchMarineAIS() {
 
     ships.push({
       mmsi,
+      observedAt,
       name: known ? known.name : `Alus #${String(mmsi).slice(-4)}`,
       isFerry: Boolean(known),
       terminal: known ? known.terminal : 'Helsingin merialue',
@@ -368,47 +385,19 @@ export async function fetchCameraPresets(stationId) {
 }
 
 export async function fetchHelsinkiEvents() {
-  const url =
-    'https://api.hel.fi/linkedevents/v1/event/?start=today&end=today&page_size=25&include=location&sort=end_time';
-  const res = await fetch(url);
-  if (!res.ok) throw new Error('LinkedEvents error');
-  const json = await res.json();
-
-  const events = [];
-  const seen = new Set();
-  for (const ev of json.data || []) {
-    const loc = ev.location;
-    const coords = loc?.position?.coordinates;
-    if (!coords || coords.length < 2) continue;
-    const [lng, lat] = coords;
-    if (lat < 60.1 || lat > 60.4 || lng < 24.5 || lng > 25.3) continue;
-
-    const name = ev.name?.fi || ev.name?.en || ev.name?.sv || 'Tapahtuma';
-    const venue = loc?.name?.fi || loc?.name?.en || 'Helsinki / PKS';
-    const dedupeKey = `${name}|${venue}`;
-    if (seen.has(dedupeKey)) continue;
-    seen.add(dedupeKey);
-
-    const startTime = ev.start_time ? new Date(ev.start_time) : null;
-    const endTime = ev.end_time ? new Date(ev.end_time) : null;
-
-    events.push({
-      id: ev.id,
-      name,
-      venue,
-      lat,
-      lng,
-      startTime,
-      endTime,
-      timeLabel: endTime
-        ? `Päättyy ${endTime.toLocaleTimeString('fi-FI', { hour: '2-digit', minute: '2-digit' })}`
-        : startTime
-          ? `Alkaa ${startTime.toLocaleTimeString('fi-FI', { hour: '2-digit', minute: '2-digit' })}`
-          : 'Tänään',
-    });
-  }
-
-  return events.slice(0, 18);
+  const sources = await Promise.allSettled([
+    fetchLinkedEventFeed('helsinki'),
+    fetch('/api/espoo-events', { signal: AbortSignal.timeout(4500) }).then(async (res) => {
+      if (!res.ok) throw new Error('Espoo events unavailable');
+      const body = await res.json();
+      return body.events.map((ev) => ({ ...ev,
+        startTime: new Date(ev.startTime),
+        endTime: ev.endTime ? new Date(ev.endTime) : null,
+      }));
+    }),
+  ]);
+  if (sources.every((result) => result.status === 'rejected')) throw new Error('Linked Events unavailable');
+  return mergeLinkedEvents(...sources.filter((result) => result.status === 'fulfilled').map((result) => result.value));
 }
 
 export async function fetchTrafficAnnouncements() {
@@ -556,16 +545,19 @@ export async function fetchAllPksTrafficSensors() {
     const vals = dataById.get(f.id);
     if (!vals) continue;
 
+    const instant = Date.now();
+    const flowReading = vals.filter(v => /KESKINOPEUS_5MIN_LIUKUVA_SUUNTA[12]_VVAPAAS[12]/.test(v.name || '') &&
+      Date.parse(v.timeWindowEnd || v.measuredTime)<=instant && instant-Date.parse(v.timeWindowEnd || v.measuredTime)<=600000 &&
+      Number.isFinite(v.value) && v.value>0);
+    const observedAt = flowReading.length ? Math.min(...flowReading.map(v=>Date.parse(v.timeWindowEnd || v.measuredTime))) : null;
     const s1 = vals.find((v) => v.name === 'KESKINOPEUS_5MIN_LIUKUVA_SUUNTA1')?.value;
     const s2 = vals.find((v) => v.name === 'KESKINOPEUS_5MIN_LIUKUVA_SUUNTA2')?.value;
-    const f1 = vals.find((v) => v.name === 'KESKINOPEUS_5MIN_LIUKUVA_SUUNTA1_VVAPAAS1')?.value;
-    const f2 = vals.find((v) => v.name === 'KESKINOPEUS_5MIN_LIUKUVA_SUUNTA2_VVAPAAS2')?.value;
     const vol1 = vals.find((v) => v.name === 'OHITUKSET_60MIN_LIUKUVA_SUUNTA1')?.value || 0;
     const vol2 = vals.find((v) => v.name === 'OHITUKSET_60MIN_LIUKUVA_SUUNTA2')?.value || 0;
 
     const speeds = [s1, s2].filter((x) => typeof x === 'number' && x > 0);
     if (speeds.length === 0) continue;
-    const flows = [f1, f2].filter((x) => typeof x === 'number' && x > 0);
+    const flows = flowReading.map(v=>v.value);
     const avgSpeed = Math.round(speeds.reduce((a, b) => a + b, 0) / speeds.length);
     const minFlow = flows.length ? Math.round(Math.min(...flows)) : 100;
     const carsPerHour = Math.round(vol1 + vol2);
@@ -590,7 +582,7 @@ export async function fetchAllPksTrafficSensors() {
       .replace(/^vt4_/i, 'Lahdenväylä · ')
       .replace(/_/g, ' ');
 
-    sensors.push({ id: f.id, name, lat, lng, avgSpeed, minFlow, carsPerHour, level, color });
+    sensors.push({ id: f.id, name, lat, lng, avgSpeed, minFlow, carsPerHour, level, color, observedAt });
   }
   return sensors;
 }
@@ -695,29 +687,8 @@ export async function fetchMajorConcerts() {
   const res = await fetch(url);
   if (!res.ok) return [];
   const json = await res.json();
-  const seen = new Set();
-  const list = [];
-  for (const ev of json.data || []) {
-    const name = ev.name?.fi || ev.name?.en || '';
-    const venue = ev.location?.name?.fi || ev.location?.name?.en || 'Helsinki';
-    if (!name || seen.has(`${name}|${venue}`)) continue;
-    seen.add(`${name}|${venue}`);
-    const endTime = ev.end_time ? new Date(ev.end_time) : null;
-    const startTime = ev.start_time ? new Date(ev.start_time) : null;
-    list.push({
-      id: ev.id,
-      name,
-      venue,
-      startTime,
-      endTime,
-      timeStr: endTime
-        ? `Loppuu ${endTime.toLocaleTimeString('fi-FI', { hour: '2-digit', minute: '2-digit' })}`
-        : startTime
-          ? `Alkaa ${startTime.toLocaleTimeString('fi-FI', { hour: '2-digit', minute: '2-digit' })}`
-          : 'Tänään',
-    });
-  }
-  return list.slice(0, 8);
+  return mergeLinkedEvents((json.data || []).flatMap((raw) => normalizeLinkedEvent(raw, 'helsinki') || []))
+    .slice(0, 8).map((event) => ({ ...event, timeStr: event.timeLabel }));
 }
 
 // Fintraffic Tiesääasemat: Oikea tienpinnan lämpötila, kitka ja pääkallokeli PKS-alueella
