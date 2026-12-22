@@ -1,3 +1,4 @@
+import { helsinkiParts, usableDriverLocation, weatherForArrival } from './decision-quality.js';
 import { chooseDriverAction } from './guidance.js';
 import {
   COST_CONFIG,
@@ -51,6 +52,7 @@ const state = {
   gpsSource: 'none', // none | gps | manual
   gpsSpeedKmh: null,
   gpsAccuracyM: null,
+  gpsObservedAt: 0,
   gpsTrail: [],
   followDriver: true,
   shiftActive: false,
@@ -61,8 +63,8 @@ const state = {
   liveSourcesAt: {},
   extraMobility: { attemptedAt: 0, portsAt: 0, hslAt: 0, pending: false, portArrivals: [], hslDisruptions: [] },
   trafficRoutes: { key: '', routes: {}, requestedAt: 0, pendingKey: '', disabledUntil: 0 },
-  trackPin: localStorage.getItem('taksitutka_track_pin') || '',
-  sharePin: localStorage.getItem('taksitutka_share_pin') || '',
+  trackPin: '',
+  sharePin: '',
   lastSharePushTs: 0,
   trackedTaxi: null,
   weather: null,
@@ -85,7 +87,7 @@ const state = {
   majorConcerts: [],
   finavia: { configured: false, flights: [] },
   queueReports: JSON.parse(localStorage.getItem('taksitutka_queue_reports') || '{}'),
-  anonNetworkEnabled: localStorage.getItem('taksitutka_anon_net') === '1',
+  anonNetworkEnabled: false,
   anonId:
     localStorage.getItem('taksitutka_anon_id') ||
     (() => {
@@ -226,8 +228,11 @@ function startHslDelayRadar() {
       try {
         const parsed = JSON.parse(message.toString());
         const vp = parsed.VP;
-        if (!vp || vp.lat == null || vp.long == null) return;
+        const observedAt=Number(vp?.tsi)*1000;
+        if (!vp || !Number.isFinite(vp.lat) || !Number.isFinite(vp.long) ||
+            !Number.isFinite(observedAt) || observedAt>Date.now()+10000 || Date.now()-observedAt>90000) return;
         const key = `${vp.oper || ''}-${vp.veh || ''}`;
+        if((hslLiveMap.get(key)?.updatedAt||0)>observedAt) return;
         const mode = topic.split('/')[6] || 'bus';
         const spdKmh = typeof vp.spd === 'number' ? Math.round(vp.spd * 3.6) : 0;
 
@@ -239,7 +244,7 @@ function startHslDelayRadar() {
           lat: vp.lat,
           lng: vp.long,
           spdKmh,
-          updatedAt: Date.now(),
+          updatedAt: observedAt,
         });
 
         // HSL HFP v2: dl < 0 means late (seconds). Keep significant delays >= 480s (8 min) or metro/train >= 240s
@@ -252,7 +257,7 @@ function startHslDelayRadar() {
             lat: vp.lat,
             lng: vp.long,
             lateMin: Math.round(Math.abs(vp.dl) / 60),
-            updatedAt: Date.now(),
+            updatedAt: observedAt,
           });
         } else {
           hslDelayedMap.delete(key);
@@ -284,17 +289,11 @@ function startHslDelayRadar() {
 }
 
 function getTargetDate() {
-  const d = new Date();
-  d.setHours(d.getHours() + state.timeOffsetHours);
-  return d;
+  return new Date(Date.now()+state.timeOffsetHours*3600000);
 }
 
 function getWeatherSliceForDate(targetDate) {
-  if (!state.weather) return null;
-  if (state.timeOffsetHours === 0) return state.weather.current;
-  const pad = (n) => String(n).padStart(2, '0');
-  const key = `${targetDate.getFullYear()}-${pad(targetDate.getMonth() + 1)}-${pad(targetDate.getDate())}T${pad(targetDate.getHours())}`;
-  return state.weather.hourlyMap.get(key) || state.weather.current;
+  return weatherForArrival(state.weather,targetDate);
 }
 
 function googleMapsUrl(lat, lng) {
@@ -681,9 +680,9 @@ function renderHeroAndDriverMode(spots) {
   const { action, gain } = state.guidance;
   const kickerText = action === 'stay' ? 'JÄÄ TÄHÄN'
     : action === 'move' ? `AJA TÄNNE · N. ${topSpot.driveMin} MIN`
-    : action === 'forecast' ? `Ennuste +${state.timeOffsetHours} h` : 'ASETA SIJAINTI';
+    : action === 'forecast' ? `Ennuste +${state.timeOffsetHours} h` : action === 'hold' ? 'ODOTA TUORETTA DATAA' : 'ASETA SIJAINTI';
   const when = action === 'move' ? `Saapuessa noin ${topSpot.driveMin} min päästä (${topSpot.routeSource === 'tomtom' ? 'ruuhka huomioitu' : 'ajoaika arvio'})` : 'Nykyinen alue';
-  const note = action === 'location' ? 'Salli GPS tai valitse sijainti kartalta. Tämä on yleisarvio.'
+  const note = action === 'hold' ? 'Ei varmennettua tuoretta kysyntädataa. Tarkista sovellustilanne ennen siirtymää.' : action === 'location' ? 'Salli GPS tai valitse sijainti kartalta. Tämä on yleisarvio.'
     : action === 'forecast' ? 'Ennuste, ei ajo-ohje.' : `${when} · ${topSpot.primaryReason}`;
   const gainLabel = action === 'move' && Number.isFinite(gain) ? ` · etu ~${Math.round(gain)} €/h` : '';
   const bestApp = topSpot.appRanking.find((app) => app.key === state.platform)?.label
@@ -697,7 +696,7 @@ function renderHeroAndDriverMode(spots) {
   }
   document.getElementById('easy-data-status').textContent = demandSourceLabel();
   document.getElementById('easy-locate').hidden = action !== 'location';
-  document.getElementById('hero-conf').textContent = `Luottamus ${topSpot.confidence}%`;
+  document.getElementById('hero-conf').textContent = `Arvion signaali-indeksi ${topSpot.confidence}/100`;
   const tierEl = document.getElementById('hero-tier');
   tierEl.textContent = `${tier.label}`;
   tierEl.style.background = tier.color;
@@ -793,7 +792,7 @@ function renderHeroAndDriverMode(spots) {
     if (diText) diText.textContent = 'Kysyntäarvio, ei takaus vapaasta kyydistä.';
     const bannerSub = document.getElementById('easy-radar-banner-sub');
     if (bannerSub) {
-      bannerSub.textContent = `Lämpökartta · ${state.cameras.length} live-kameraa · ${state.pksSensors.length || 59} nopeusanturia · ${state.planes.length} lentoa`;
+      bannerSub.textContent = `Lämpökartta · ${state.cameras.length} live-kameraa · ${state.pksSensors.filter(s=>Number.isFinite(s.observedAt)&&Date.now()-s.observedAt<600000).length} nopeusanturia · ${state.planes.length} lentoa`;
     }
 
     const waitSpotEl = document.getElementById('easy-wait-spot');
@@ -891,8 +890,8 @@ function renderEasyBentoTiles() {
       const ex = new Date(g.exitIso).toLocaleTimeString('fi-FI', { hour: '2-digit', minute: '2-digit' });
       pkMain.textContent = `🏒 ${g.title}`;
       pkSub.textContent = `${g.venue} · Ulosvirtaus ~klo ${ex}`;
-    } else if (state.trains.length > 0) {
-      const t = state.trains[0];
+    } else if (freshSignal('trains',state.trains).length > 0) {
+      const t = freshSignal('trains',state.trains)[0];
       pkMain.textContent = `🚆 ${t.name} → ${t.station}`;
       pkSub.textContent = `Saapuu klo ${t.timeStr}${t.lateMin >= 8 ? ` (myöhässä +${t.lateMin} min)` : ''}`;
     } else {
@@ -981,6 +980,7 @@ function analyzeDriverGpsBehavior(lat, lng, speedKmh) {
 function setDriverPosition(lat, lng, source = 'gps', extras = {}) {
   state.userPos = { lat, lng };
   state.gpsSource = source;
+  if(source==='gps') state.gpsObservedAt = extras.timestamp ?? Date.now();
   state.gpsSpeedKmh = typeof extras.speed === 'number' && extras.speed >= 0 ? Math.round(extras.speed * 3.6) : null;
   state.gpsAccuracyM = typeof extras.accuracy === 'number' ? Math.round(extras.accuracy) : null;
   document.getElementById('gps-btn').classList.add('active');
@@ -1006,7 +1006,7 @@ function setDriverPosition(lat, lng, source = 'gps', extras = {}) {
 
   const telemetryLine =
     source === 'tracked'
-      ? `Live-seuranta (PIN ${state.trackPin})${state.gpsSpeedKmh != null ? ` · ${state.gpsSpeedKmh} km/h` : ''}`
+      ? `Live-seuranta (yksityinen)${state.gpsSpeedKmh != null ? ` · ${state.gpsSpeedKmh} km/h` : ''}`
       : source === 'gps'
         ? `GPS aktiivinen${state.gpsSpeedKmh != null ? ` · ${state.gpsSpeedKmh} km/h` : ''}${state.gpsAccuracyM != null ? ` (±${state.gpsAccuracyM} m)` : ''}`
         : 'Asetettu kartalta (paina 📍 palataksesi GPS:ään)';
@@ -1056,13 +1056,19 @@ function startContinuousGps(centerOnFix = false) {
       if (state.lastGpsUpdatePos) {
         const mLat = (latitude - state.lastGpsUpdatePos.lat) * 111000;
         const mLng = (longitude - state.lastGpsUpdatePos.lng) * 55000;
-        if (Math.sqrt(mLat * mLat + mLng * mLng) < 80 && !centerOnFix) return;
+        if (Math.sqrt(mLat * mLat + mLng * mLng) < 80 && !centerOnFix &&
+            state.gpsSource==='gps' && Number.isFinite(state.gpsAccuracyM) && state.gpsAccuracyM<=250 && pos.coords.accuracy<=250) {
+          state.gpsObservedAt=pos.timestamp;
+          state.gpsAccuracyM=pos.coords.accuracy;
+          return;
+        }
       }
       state.lastGpsUpdatePos = { lat: latitude, lng: longitude };
 
       setDriverPosition(latitude, longitude, 'gps', {
         speed: pos.coords.speed,
         accuracy: pos.coords.accuracy,
+        timestamp:pos.timestamp,
         heading: pos.coords.heading,
       });
       if (!hasCentered) {
@@ -1072,6 +1078,7 @@ function startContinuousGps(centerOnFix = false) {
     },
     () => {
       // If browser blocks auto-GPS, show a clean tip in the Co-Pilot toast once
+      if(state.gpsSource==='gps') {state.gpsObservedAt=0;updateDashboard();}
       if (!state.userPos) {
         const toast = document.getElementById('copilot-toast');
         document.getElementById('copilot-title').textContent = 'Aseta sijaintisi älykästä opastusta varten';
@@ -1139,8 +1146,8 @@ function renderAlphaRadar() {
     planes: freshSignal('planes', state.planes),
     ships: freshSignal('ships', state.ships),
     hslDelayed: state.hslDelayed,
-    plows: state.plows,
-    fmiAlerts: state.fmiAlerts,
+    plows: freshSignal('plows',state.plows),
+    fmiAlerts: freshSignal('fmiAlerts',state.fmiAlerts),
     events: freshSignal('events', state.events),
     liigaGames: freshSignal('liigaGames', state.liigaGames),
     finaviaFlights: freshSignal('finavia', state.finavia.flights || []),
@@ -1248,10 +1255,10 @@ function renderAlphaRadar() {
     rainEl.innerHTML = state.weather.minutely15
       .slice(0, 8)
       .map((slot) => {
-        const amt = (slot.precip || 0) + (slot.snow || 0);
+        const amt = slot.precip || 0;
         const hPct = amt <= 0.02 ? 12 : Math.min(100, Math.round(25 + amt * 90));
         const cls = amt <= 0.02 ? 'dry' : amt >= 0.3 ? 'heavy' : '';
-        return `<div class="rain-col" title="${slot.time.slice(11, 16)}: ${amt.toFixed(2)} mm"><div class="rain-bar ${cls}" style="height:${hPct}%;"></div><span class="rain-lbl">${slot.time.slice(11, 16)}</span></div>`;
+        return `<div class="rain-col" title="${slot.time}: ${amt.toFixed(2)} mm"><div class="rain-bar ${cls}" style="height:${hPct}%;"></div><span class="rain-lbl">${slot.time}</span></div>`;
       })
       .join('');
   }
@@ -1281,7 +1288,7 @@ function renderAlphaRadar() {
   if (top) {
     lines.push({
       warn: false,
-      text: `TARGET LOCK → ${top.shortName.toUpperCase()} (${top.city}) | LUOTTAMUS ${top.confidence}% | ${top.trend.icon} ${top.trend.label}`,
+      text: `TARGET LOCK → ${top.shortName.toUpperCase()} (${top.city}) | SIGNAALI-INDEKSI ${top.confidence}/100 | ${top.trend.icon} ${top.trend.label}`,
     });
   }
   if (descPlanes > 0) {
@@ -1446,13 +1453,14 @@ function renderQuantitativePanel() {
   const chainEl = document.getElementById('quant-chain-box');
   const matEl = document.getElementById('quant-matrix');
   if (!q || !chainEl || !matEl) return;
+  if(!q.bestChain) chainEl.textContent='Valitse sijainti, jotta siirtymäkulut voidaan arvioida.';
 
   if (q.bestChain) {
     const ch = q.bestChain;
     const same = ch.leg1.id === ch.leg2.id;
     chainEl.innerHTML = same
-      ? `<div><strong>Optimaalinen 90 min suunnitelma:</strong> Pysy alueella <strong>${escapeHtml(ch.leg1.shortName)}</strong> (${ch.leg1Rate} €/h → ${ch.leg2Rate} €/h)</div><div class="quant-chain-total">90 min nettokate ~${ch.total90Profit} € <span style="color:#a1a1a6;font-weight:500;">(P10–P90: ${ch.p10Total}–${ch.p90Total} €)</span></div>`
-      : `<div><strong>Optimaalinen 90 min ajoketju:</strong><br/>1) Nyt–45m: <strong>${escapeHtml(ch.leg1.shortName)}</strong> (~${ch.leg1Rate} €/h)<br/>2) 45–90m: <strong>${escapeHtml(ch.leg2.shortName)}</strong> (~${ch.leg2Rate} €/h, siirtymä ~${ch.moveMin} min)</div><div class="quant-chain-total">90 min nettokate ~${ch.total90Profit} € <span style="color:#a1a1a6;font-weight:500;">(P10–P90: ${ch.p10Total}–${ch.p90Total} €)</span></div>`;
+      ? `<div><strong>Arvioitu 90 min suunnitelma:</strong> Pysy alueella <strong>${escapeHtml(ch.leg1.shortName)}</strong> (${ch.leg1Rate} €/h → ${ch.leg2Rate} €/h)</div><div class="quant-chain-total">90 min nettokate ~${ch.total90Profit} € <span style="color:#a1a1a6;font-weight:500;">(Havainnollinen vaihteluväli: ${ch.p10Total}–${ch.p90Total} €)</span></div>`
+      : `<div><strong>Arvioitu 90 min ajoketju:</strong><br/>1) Nyt–45m: <strong>${escapeHtml(ch.leg1.shortName)}</strong> (~${ch.leg1Rate} €/h)<br/>2) 45–90m: <strong>${escapeHtml(ch.leg2.shortName)}</strong> (~${ch.leg2Rate} €/h, siirtymä ~${ch.moveMin} min)</div><div class="quant-chain-total">90 min nettokate ~${ch.total90Profit} € <span style="color:#a1a1a6;font-weight:500;">(Havainnollinen vaihteluväli: ${ch.p10Total}–${ch.p90Total} €)</span></div>`;
   }
 
   const cellCls = (v) => (v >= 33 ? 'hot' : v >= 28 ? 'good' : v >= 23 ? 'mid' : 'low');
@@ -1766,7 +1774,8 @@ function renderTrainsAndPorts(targetDate) {
   }
 
   const portsEl = document.getElementById('ports-list');
-  const nowMins = targetDate.getHours() * 60 + targetDate.getMinutes();
+  const when = helsinkiParts(targetDate);
+  const nowMins = when.hour*60+when.minute;
   const upcomingFerries = FERRY_WAVES.map((w) => {
     let diff = w.hour * 60 + w.min - nowMins;
     if (diff < -30) diff += 24 * 60;
@@ -1775,7 +1784,7 @@ function renderTrainsAndPorts(targetDate) {
     .sort((a, b) => a.diff - b.diff)
     .slice(0, 3);
 
-  const hour = targetDate.getHours();
+  const {hour} = helsinkiParts(targetDate);
   const activeAirWave =
     AIRPORT_WAVES.find((w) => hour >= w.startHour && hour <= w.endHour) || AIRPORT_WAVES[0];
 
@@ -1811,9 +1820,10 @@ function freshSignal(name, data) {
 
 function demandSourceLabel() {
   if (state.timeOffsetHours !== 0) return 'Tulevan ajan ennuste';
+  if (!navigator.onLine) return 'Offline · vain perusarvio';
   const count = ['trains', 'planes', 'ships', 'events', 'finavia', 'liigaGames']
     .filter((name) => Date.now() - (state.liveSourcesAt[name] || 0) <= LIVE_MAX_AGE_MS).length;
-  return count || state.hslDelayed.some((vehicle) => Date.now() - vehicle.updatedAt <= 90_000)
+  return count || Date.now()-state.extraMobility.portsAt<LIVE_MAX_AGE_MS || Date.now()-state.extraMobility.hslAt<LIVE_MAX_AGE_MS || state.hslDelayed.some((vehicle) => Date.now() - vehicle.updatedAt <= 90_000)
     ? 'Tuoreita datalähteitä mukana' : 'Vain perusarvio · ei tuoretta kysyntädataa';
 }
 
@@ -1856,33 +1866,35 @@ function updateDashboard() {
   document.getElementById('clock-display').textContent = new Date().toLocaleTimeString('fi-FI', {
     hour: '2-digit',
     minute: '2-digit',
+    timeZone:'Europe/Helsinki',
   });
 
   renderWeather(weatherSlice);
 
   const isNearLive = state.timeOffsetHours <= 1;
-  const decisionPosition = state.userPos && state.gpsSource !== 'tracked' &&
-    !(state.gpsSource === 'gps' && state.gpsAccuracyM > 250) &&
-    state.userPos.lat >= 59.98 && state.userPos.lat <= 60.48 &&
-    state.userPos.lng >= 24.44 && state.userPos.lng <= 25.40 ? state.userPos : null;
+  const decisionPosition = usableDriverLocation(state.userPos,state.gpsSource,state.gpsAccuracyM,state.gpsObservedAt);
   const freshHsl = state.hslDelayed.filter((vehicle) => Date.now() - vehicle.updatedAt <= 90_000);
   const freshPorts = Date.now() - state.extraMobility.portsAt < LIVE_MAX_AGE_MS ? state.extraMobility.portArrivals : [];
+  const localHsl = Date.now()-state.extraMobility.hslAt < LIVE_MAX_AGE_MS ? state.extraMobility.hslDisruptions : [];
+  const trafficSensors = isNearLive ? state.pksSensors : [];
   const scoreInputs = {
     targetDate,
     platform: state.platform,
     vehicleType: state.vehicleType,
     weatherSlice,
+    weather:state.weather,
+    trafficSensors, hslDisruptions:isNearLive?localHsl:[],
     trains: isNearLive ? freshSignal('trains', state.trains) : [],
     commuterAlerts: isNearLive ? freshSignal('commuterAlerts', state.commuterAlerts) : [],
     planes: isNearLive ? freshSignal('planes', state.planes) : [],
     ships: isNearLive ? freshSignal('ships', state.ships) : [],
     hslDelayed: isNearLive ? freshHsl : [],
-    plows: isNearLive ? state.plows : [],
-    fmiAlerts: isNearLive ? state.fmiAlerts : [],
+    plows: isNearLive ? freshSignal('plows',state.plows) : [],
+    fmiAlerts: isNearLive ? freshSignal('fmiAlerts',state.fmiAlerts) : [],
     liigaGames: isNearLive ? freshSignal('liigaGames', state.liigaGames) : [],
     finaviaFlights: isNearLive ? freshSignal('finavia', state.finavia.flights || []) : [],
     queueReports: state.queueReports,
-    anonNetwork: state.anonNetwork,
+    anonNetwork: Date.now()-(state.liveSourcesAt.anonNetwork||0)<LIVE_MAX_AGE_MS ? state.anonNetwork : {drivers:[]},
     customCostPerKm: getLiveDynamicCostPerKm(),
     events: isNearLive ? freshSignal('events', state.events) : [],
     userPos: decisionPosition,
@@ -1929,6 +1941,7 @@ function updateDashboard() {
     hasLocation: Boolean(decisionPosition),
     live: state.timeOffsetHours === 0,
     minGain: COST_CONFIG.moveBufferEurPerHour,
+    dataFresh: navigator.onLine && demandSourceLabel()!=='Vain perusarvio · ei tuoretta kysyntädataa',
   });
   const result = state.guidance.spot;
   const head = result && state.guidance.action === 'stay'
@@ -1941,6 +1954,7 @@ function updateDashboard() {
 
   // Run Quantitative 90-Minute Multi-Horizon Forecast & 2-Step Bellman Optimizer
   state.quantForecast = runQuantitativeForecast({
+    rainObservations:scoreInputs.rainObservations, hslDisruptions:scoreInputs.hslDisruptions, trafficSensors, trafficRoutes:usableRoutes, customCostPerKm:scoreInputs.customCostPerKm,
     nowDate: targetDate,
     portArrivals: freshPorts,
     platform: state.platform,
@@ -1953,8 +1967,8 @@ function updateDashboard() {
     ships: freshSignal('ships', state.ships),
     commuterAlerts: freshSignal('commuterAlerts', state.commuterAlerts),
     hslDelayed: freshHsl,
-    plows: state.plows,
-    fmiAlerts: state.fmiAlerts,
+    plows: freshSignal('plows',state.plows),
+    fmiAlerts: freshSignal('fmiAlerts',state.fmiAlerts),
     liigaGames: freshSignal('liigaGames', state.liigaGames),
     finaviaFlights: freshSignal('finavia', state.finavia.flights || []),
     queueReports: state.queueReports,
@@ -1990,9 +2004,16 @@ async function refreshExtraMobility() {
   } finally { extra.pending = false; }
 }
 
+function withFeedDeadline(task,ms=12000) {
+  let timer;
+  return Promise.race([task,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Feed timeout')),ms);})]).finally(()=>clearTimeout(timer));
+}
+
 async function refreshAllLiveData() {
   void refreshExtraMobility();
   const refreshBtn = document.getElementById('refresh-btn');
+  if(state.liveRefreshInFlight) return;
+  state.liveRefreshInFlight=true;
   const requestStartedAt = Date.now();
   refreshBtn.style.opacity = '0.6';
 
@@ -2045,15 +2066,17 @@ async function refreshAllLiveData() {
     fetchRoadWeather(),
     fetchHslOfficialAlerts(),
     fetchSpotElectricityPrice(),
-  ]);
+  ].map(task=>withFeedDeadline(task)));
 
   // Don't let an older overlapping refresh replace newer observations.
+  state.liveRefreshInFlight=false;
   if (requestStartedAt < (state.lastLiveRefreshStartedAt || 0)) return;
   state.lastLiveRefreshStartedAt = requestStartedAt;
   const receivedAt = requestStartedAt;
   for (const [name, result] of Object.entries({
     trains: trainsRes, commuterAlerts: commuterRes, planes: planesRes, ships: shipsRes,
     events: eventsRes, liigaGames: liigaRes, finavia: finaviaRes,
+    plows:plowsRes,fmiAlerts:fmiRes,anonNetwork:anonNetRes,
   })) {
     if (result.status === 'fulfilled' && (name !== 'finavia' || (result.value.configured && !result.value.error))) {
       state.liveSourcesAt[name] = receivedAt;
@@ -2066,7 +2089,7 @@ async function refreshAllLiveData() {
   if (trainsRes.status === 'fulfilled') state.trains = trainsRes.value;
   if (commuterRes.status === 'fulfilled') state.commuterAlerts = commuterRes.value;
   if (planesRes.status === 'fulfilled') state.planes = planesRes.value;
-  if (shipsRes.status === 'fulfilled') state.ships = shipsRes.value.map((ship) => ({ ...ship, observedAt: receivedAt }));
+  if (shipsRes.status === 'fulfilled') state.ships = shipsRes.value;
   if (camerasRes.status === 'fulfilled') state.cameras = camerasRes.value;
   if (eventsRes.status === 'fulfilled') state.events = eventsRes.value;
   if (trafficRes.status === 'fulfilled') state.traffic = trafficRes.value;
@@ -2085,7 +2108,7 @@ async function refreshAllLiveData() {
   if (spotRes.status === 'fulfilled') state.spotPrice = spotRes.value;
 
   // Send anonymous network ping if driver opted in and GPS is active
-  if (state.anonNetworkEnabled && state.userPos) {
+  if (state.anonNetworkEnabled && usableDriverLocation(state.userPos,state.gpsSource,state.gpsAccuracyM,state.gpsObservedAt) && state.gpsSource==='gps') {
     const st = state.driverBehavior.status === 'cruising' ? 'busy' : 'free';
     sendAnonNetworkPing(state.anonId, state.userPos.lat, state.userPos.lng, st);
   }
@@ -2246,7 +2269,7 @@ function bindEvents() {
           const isoDate = d.toISOString().slice(0, 10);
           nasaGibsLayer = L.tileLayer(
             `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_SNPP_CorrectedReflectance_TrueColor/default/${isoDate}/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpg`,
-            { maxNativeZoom: 9, maxZoom: 18, opacity: 0.72, attribution: 'NASA GIBS VIIRS' }
+            { maxNativeZoom: 9, maxZoom: 18, opacity: 0.72, attribution: 'NASA GIBS VIIRS (edellispäivä)' }
           );
         }
         nasaGibsLayer.addTo(map);
@@ -2281,18 +2304,8 @@ function bindEvents() {
 
   bindToggle('toggle-crowding', 'showCrowding');
 
-  const anonToggle = document.getElementById('toggle-anon-network');
-  if (anonToggle) {
-    anonToggle.checked = state.anonNetworkEnabled;
-    anonToggle.addEventListener('change', (e) => {
-      state.anonNetworkEnabled = e.target.checked;
-      localStorage.setItem('taksitutka_anon_net', state.anonNetworkEnabled ? '1' : '0');
-      if (state.anonNetworkEnabled && state.userPos) {
-        sendAnonNetworkPing(state.anonId, state.userPos.lat, state.userPos.lng, 'free');
-      }
-      refreshAllLiveData();
-    });
-  }
+  const anonToggle=document.getElementById('toggle-anon-network');
+  if(anonToggle){anonToggle.checked=false;anonToggle.disabled=true;}
   bindToggle('toggle-lam', 'showLamSensors');
   bindToggle('toggle-hsl-live', 'showHslLive');
   bindToggle('toggle-planes', 'showPlanes');
@@ -2430,81 +2443,15 @@ function bindEvents() {
   const pinInput = document.getElementById('track-pin-input');
   const urlBox = document.getElementById('traccar-url-box');
 
-  const updateTraccarUrlPreview = () => {
-    const pin = (pinInput.value || '').trim();
-    if (pin.length >= 4) {
-      const origin = window.location.origin;
-      urlBox.innerHTML =
-        `<strong>1. Suora linkki isälle (ei tarvitse sovelluksia):</strong><br/>` +
-        `<code>${origin}/?share=${encodeURIComponent(pin)}</code><br/><br/>` +
-        `<strong>2. Vaihtoehtoinen Traccar Client -osoite (taustaseuranta):</strong><br/>` +
-        `<code>${origin}/api/traccar?pin=${encodeURIComponent(pin)}</code>`;
-    } else {
-      urlBox.textContent = 'Syötä vähintään 4 merkkiä pitkä PIN-koodi (esim. 1994).';
-    }
-  };
-
   const openTrackModal = () => {
-    pinInput.value = state.sharePin || state.trackPin || '1994';
-    updateTraccarUrlPreview();
-    trackModal.hidden = false;
+    urlBox.textContent='Etäseuranta pois käytöstä, kunnes yksityinen tunnistautuminen on järjestetty. Paikallinen GPS-opastus toimii.';
+    trackModal.hidden=false;
   };
+  document.getElementById('open-track-taxi-btn').addEventListener('click',openTrackModal);
+  document.getElementById('easy-track-btn')?.addEventListener('click',openTrackModal);
+  document.getElementById('close-track-taxi').addEventListener('click',()=>trackModal.hidden=true);
+  for(const id of ['start-share-pin-btn','save-track-pin-btn','stop-track-pin-btn','track-pin-input']) document.getElementById(id).disabled=true;
 
-  pinInput.addEventListener('input', updateTraccarUrlPreview);
-  document.getElementById('open-track-taxi-btn').addEventListener('click', openTrackModal);
-  const easyTrackBtn = document.getElementById('easy-track-btn');
-  if (easyTrackBtn) easyTrackBtn.addEventListener('click', openTrackModal);
-  document.getElementById('close-track-taxi').addEventListener('click', () => (trackModal.hidden = true));
-  trackModal.addEventListener('click', (e) => {
-    if (e.target === trackModal) trackModal.hidden = true;
-  });
-
-  // Isän puhelin: jaa oma selain-GPS suoraan PIN-koodilla
-  const startShareBtn = document.getElementById('start-share-pin-btn');
-  if (startShareBtn) {
-    startShareBtn.addEventListener('click', () => {
-      const pin = pinInput.value.trim();
-      if (pin.length < 4) return;
-      state.sharePin = pin;
-      state.trackPin = '';
-      localStorage.setItem('taksitutka_share_pin', pin);
-      localStorage.removeItem('taksitutka_track_pin');
-      updateShareTrackButtonsUi();
-      trackModal.hidden = true;
-      startContinuousGps(true);
-      if (state.userPos) {
-        state.lastSharePushTs = 0;
-        pushSharedDriverLocation(state.userPos.lat, state.userPos.lng, state.gpsSpeedKmh || 0, 0);
-      }
-    });
-  }
-
-  // Sinun koneesi: seuraa isän taksia kartalla
-  document.getElementById('save-track-pin-btn').addEventListener('click', () => {
-    const pin = pinInput.value.trim();
-    if (pin.length < 4) return;
-    state.trackPin = pin;
-    state.sharePin = '';
-    localStorage.setItem('taksitutka_track_pin', pin);
-    localStorage.removeItem('taksitutka_share_pin');
-    updateShareTrackButtonsUi();
-    trackModal.hidden = true;
-    const easyAppEl = document.getElementById('easy-app');
-    if (easyAppEl) easyAppEl.hidden = true;
-    if (window.__setSidebarCollapsed) window.__setSidebarCollapsed(true);
-    setTimeout(() => map && map.invalidateSize(), 120);
-    pollTrackedTaxi();
-  });
-
-  document.getElementById('stop-track-pin-btn').addEventListener('click', () => {
-    state.trackPin = '';
-    state.sharePin = '';
-    state.trackedTaxi = null;
-    localStorage.removeItem('taksitutka_track_pin');
-    localStorage.removeItem('taksitutka_share_pin');
-    updateShareTrackButtonsUi();
-    trackModal.hidden = true;
-  });
 
   // Waze Live Crowd-GPS Street Traffic Map Modal
   const wazeModal = document.getElementById('waze-live-modal');
@@ -2725,7 +2672,7 @@ function updateShareTrackButtonsUi() {
   if (state.sharePin) {
     if (mapBtn) {
       mapBtn.classList.add('live');
-      mapBtn.textContent = `📡 Jaetaan (${state.sharePin})`;
+      mapBtn.textContent = `📡 Jaetaan (yksityinen)`;
     }
     if (easyBtn) easyBtn.textContent = `📡 LIVE`;
     if (livePill) livePill.hidden = true;
@@ -2739,7 +2686,7 @@ function updateShareTrackButtonsUi() {
       livePill.hidden = false;
       if (!state.trackedTaxi && livePillText) {
         livePill.classList.remove('is-live');
-        livePillText.textContent = `🟡 Odotetaan Iosifin GPS-signaalia (PIN ${state.trackPin})...`;
+        livePillText.textContent = `🟡 Odotetaan Iosifin GPS-signaalia (yksityinen)...`;
       }
     }
   } else {
@@ -2826,7 +2773,8 @@ async function refreshSpaceAndRoadApis() {
 
 // 2-Way Dispatcher Push: Son sends a target from map -> Iosif receives banner + Finnish voice!
 window.sendDispatchToIosif = async function sendDispatchToIosif(spotId) {
-  const pin = state.trackPin || '1994';
+  const pin = state.trackPin;
+  if(!pin) return;
   const spot = state.scoredSpots.find((s) => s.id === spotId);
   if (!spot) return;
   const note = window.prompt(`Lähetä kohde "${spot.shortName}" Iosifille.\nKirjoita halutessasi lyhyt viesti (tai jätä tyhjäksi):`, spot.waitSpot || '');
@@ -2956,118 +2904,19 @@ async function pollTrackedTaxi() {
     } else if (livePill && livePillText) {
       livePill.hidden = false;
       livePill.classList.remove('is-live');
-      livePillText.textContent = `🟡 Odotetaan Iosifin GPS-signaalia (PIN ${state.trackPin})...`;
+      livePillText.textContent = `🟡 Odotetaan Iosifin GPS-signaalia (yksityinen)...`;
     }
   } catch {
     // ignore transient poll errors
   }
 }
 
-// Auto-configure from URL parameters (?share=1994 for dad's phone, ?track=1994 for your PC)
-const urlParams = new URLSearchParams(window.location.search);
-const urlSharePin = (urlParams.get('share') || '').trim();
-const urlTrackPin = (urlParams.get('track') || '').trim();
-if (urlSharePin.length >= 4) {
-  state.sharePin = urlSharePin;
-  state.trackPin = '';
-  localStorage.setItem('taksitutka_share_pin', urlSharePin);
-  localStorage.removeItem('taksitutka_track_pin');
-} else if (urlTrackPin.length >= 4) {
-  state.trackPin = urlTrackPin;
-  state.sharePin = '';
-  localStorage.setItem('taksitutka_track_pin', urlTrackPin);
-  localStorage.removeItem('taksitutka_share_pin');
-}
-
-// Personalized "Hei Iosif" PIN Gate (PIN: 1994)
-const DRIVER_REQUIRED_PIN = '1994';
-
+// A public map must not disclose a driver's location. Local guidance works without sharing.
+// Clear legacy session credentials; do not activate any tracking from URL parameters.
+for (const key of ['taksitutka_share_pin','taksitutka_track_pin','taksitutka_anon_net','taksitutka_iosif_unlocked']) localStorage.removeItem(key);
 function setupIosifPinGate() {
-  const gate = document.getElementById('iosif-gate');
-  const pinInput = document.getElementById('iosif-pin-input');
-  const errEl = document.getElementById('iosif-error');
-  const loginBtn = document.getElementById('iosif-login-btn');
-  const trackerLink = document.getElementById('iosif-tracker-link');
-  if (!gate || !pinInput || !loginBtn) return;
-
-  // Skip gate if already in tracking mode (?track=1994 or saved trackPin) or already unlocked
-  const alreadyUnlocked =
-    Boolean(state.trackPin) ||
-    localStorage.getItem('taksitutka_iosif_unlocked') === '1';
-
-  if (!alreadyUnlocked) {
-    gate.hidden = false;
-    setTimeout(() => pinInput.focus(), 150);
-  }
-
-  const unlockAndShareGps = () => {
-    const val = (pinInput.value || '').trim();
-    if (val !== DRIVER_REQUIRED_PIN) {
-      if (errEl) errEl.hidden = false;
-      pinInput.focus();
-      pinInput.select();
-      return;
-    }
-    if (errEl) errEl.hidden = true;
-    localStorage.setItem('taksitutka_iosif_unlocked', '1');
-    state.sharePin = DRIVER_REQUIRED_PIN;
-    state.trackPin = '';
-    localStorage.setItem('taksitutka_share_pin', DRIVER_REQUIRED_PIN);
-    localStorage.removeItem('taksitutka_track_pin');
-    updateShareTrackButtonsUi();
-    gate.hidden = true;
-
-    // Immediately request GPS permission on user gesture and push live position!
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          const { latitude, longitude, speed, accuracy, heading } = pos.coords;
-          const kmh = typeof speed === 'number' && speed >= 0 ? Math.round(speed * 3.6) : 0;
-          state.lastSharePushTs = 0;
-          pushSharedDriverLocation(latitude, longitude, kmh, heading || 0);
-          setDriverPosition(latitude, longitude, 'gps', { speed, accuracy, heading });
-          startContinuousGps(true);
-        },
-        () => {
-          startContinuousGps(true);
-        },
-        { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
-      );
-    } else {
-      startContinuousGps(true);
-    }
-  };
-
-  loginBtn.addEventListener('click', unlockAndShareGps);
-  pinInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') unlockAndShareGps();
-  });
-
-  if (trackerLink) {
-    trackerLink.addEventListener('click', () => {
-      const val = (pinInput.value || '').trim();
-      if (val !== DRIVER_REQUIRED_PIN) {
-        if (errEl) {
-          errEl.textContent = 'Kirjoita ensin PIN-koodi (1994) seurantaa varten.';
-          errEl.hidden = false;
-        }
-        pinInput.focus();
-        return;
-      }
-      if (errEl) errEl.hidden = true;
-      state.trackPin = DRIVER_REQUIRED_PIN;
-      state.sharePin = '';
-      localStorage.setItem('taksitutka_track_pin', DRIVER_REQUIRED_PIN);
-      localStorage.removeItem('taksitutka_share_pin');
-      updateShareTrackButtonsUi();
-      gate.hidden = true;
-      const easyAppEl = document.getElementById('easy-app');
-      if (easyAppEl) easyAppEl.hidden = true;
-      if (window.__setSidebarCollapsed) window.__setSidebarCollapsed(true);
-      setTimeout(() => map && map.invalidateSize(), 150);
-      pollTrackedTaxi();
-    });
-  }
+  const gate=document.getElementById('iosif-gate');
+  if(gate) gate.hidden=true;
 }
 
 initMap();
@@ -3076,9 +2925,7 @@ updateDashboard();
 refreshAllLiveData();
 startHslDelayRadar();
 setupIosifPinGate();
-if (state.sharePin || localStorage.getItem('taksitutka_iosif_unlocked') === '1') {
-  startContinuousGps(Boolean(state.sharePin));
-}
+
 updateShareTrackButtonsUi();
 
 if (state.trackPin) {
@@ -3129,8 +2976,10 @@ if ('serviceWorker' in navigator) {
 }
 
 setInterval(() => {
+  if(state.gpsSource==='gps'&&state.guidance.action!=='location'&&Date.now()-state.gpsObservedAt>90000) updateDashboard();
   document.getElementById('clock-display').textContent = new Date().toLocaleTimeString('fi-FI', {
     hour: '2-digit',
     minute: '2-digit',
+    timeZone:'Europe/Helsinki',
   });
 }, 30 * 1000);

@@ -125,7 +125,7 @@
             <input type="checkbox" class="ios-switch" id="toggle-satellite" />
           </label>
           <label class="layer-row">
-            <span>🛰️ NASA Live-satelliitti</span>
+            <span>🛰️ NASA satelliittikuva (edellispäivä)</span>
             <input type="checkbox" class="ios-switch" id="toggle-nasa-gibs" />
           </label>
           <label class="layer-row">
@@ -140,8 +140,8 @@
             <span>Taksiruuhka (arvio)</span>
             <input type="checkbox" class="ios-switch" id="toggle-crowding" />
           </label>
-          <label class="layer-row" title="Lähettää täysin anonyymin 1 km sijainnin kuskiverkostolle (ei nimiä)">
-            <span>Anonyymi verkosto (<span id="net-online-count">0</span>)</span>
+          <label class="layer-row" title="Verkosto ei käytössä; paikallinen opastus toimii">
+            <span>Verkosto (ei käytössä, <span id="net-online-count">0</span>)</span>
             <input type="checkbox" class="ios-switch" id="toggle-anon-network" />
           </label>
           <label class="layer-row">
@@ -423,7 +423,7 @@
     <div class="iosif-gate-card glass">
       <div class="iosif-badge">🚕 Taksitutka PKS</div>
       <h1 class="iosif-title">Hei Iosif! 👋</h1>
-      <p class="iosif-sub">Kirjoita PIN-koodi ja salli sijainti aloittaaksesi ajovuoron.</p>
+      <p class="iosif-sub">Paikallinen opastus toimii ilman sijainnin jakamista.</p>
       <input
         class="iosif-pin-input"
         id="iosif-pin-input"
@@ -725,12 +725,12 @@
   <div class="modal-backdrop" id="track-taxi-modal" hidden>
     <div class="modal-card glass">
       <div class="modal-head">
-        <h2>🚕 Live-sijainti (PIN-suojattu)</h2>
+        <h2>🚕 Etäseuranta (ei käytössä)</h2>
         <button class="close-btn" id="close-track-taxi" aria-label="Sulje">✕</button>
       </div>
       <div class="modal-body">
-        <p>Syötä yhteinen salainen <strong>PIN-koodi</strong> (esim. <strong>1994</strong>). Erillisiä sovelluksia ei tarvita!</p>
-        <input class="modal-input" id="track-pin-input" type="text" inputmode="numeric" placeholder="Salainen PIN (esim. 1994)" />
+        <p>Syötä yhteinen salainen <strong>PIN-koodi</strong>. Erillisiä sovelluksia ei tarvita!</p>
+        <input class="modal-input" id="track-pin-input" type="text" inputmode="numeric" placeholder="Etäseuranta ei käytössä" />
         <div class="hero-actions" style="flex-direction:column;gap:8px;">
           <button class="apple-btn primary" id="start-share-pin-btn">📡 Jaa oma sijainti (Isän puhelin)</button>
           <button class="apple-btn primary" id="save-track-pin-btn" style="background:#30d158;">👀 Seuraa taksia kartalla (Sinun koneesi)</button>

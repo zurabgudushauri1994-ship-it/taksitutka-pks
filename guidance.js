@@ -3,12 +3,14 @@ export function chooseDriverAction(candidates, current, {
   hasLocation = false,
   live = true,
   minGain = 4,
+  dataFresh = true,
 } = {}) {
   const best = candidates.filter((spot) => Number.isFinite(spot.estEurPerHourRaw))
     .reduce((a, b) => !a || b.estEurPerHourRaw > a.estEurPerHourRaw ? b : a, null);
   if (!best) return { action: 'none', spot: null };
   if (!live) return { action: 'forecast', spot: best };
   if (!hasLocation) return { action: 'location', spot: best };
+  if (!dataFresh) return {action:'hold',spot:current?.distanceKm<0.6?current:best};
 
   // Do not call a zone several kilometres away "where you already are".
   const nearby = current && current.distanceKm < 0.6 && Number.isFinite(current.stayEurPerHourRaw);
