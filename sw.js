@@ -1,5 +1,5 @@
 // Kevyt PWA Service Worker — mahdollistaa "Lisää kotinäytölle" -asennuksen puhelimeen
-const CACHE_NAME = 'taksitutka-pks-v1';
+const CACHE_NAME = 'taksitutka-pks-v1-silent';
 const STATIC_ASSETS = ['/', '/index.html', '/styles.css', '/app.js', '/api.js', '/data.js', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
