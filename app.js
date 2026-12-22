@@ -46,8 +46,6 @@ const state = {
   searchQuery: '',
   timeOffsetHours: 0,
   camFilter: 'all',
-  autoAlertEnabled: false,
-  lastSuggestedSpotId: '',
   copilotDismissedId: '',
   gpsWatchId: null,
   gpsSource: 'none', // none | gps | manual
@@ -310,21 +308,6 @@ function escapeHtml(str) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
-}
-
-// Finnish Speech Synthesis (Hands-free voice guidance)
-function speakGuidance() {
-  if (!('speechSynthesis' in window)) {
-    alert('Selaimesi ei tue puheopastusta.');
-    return;
-  }
-  const text = guidanceSpeech();
-  if (!text) return;
-  window.speechSynthesis.cancel();
-  const utter = new SpeechSynthesisUtterance(text);
-  utter.lang = 'fi-FI';
-  utter.rate = 1.02;
-  window.speechSynthesis.speak(utter);
 }
 
 function renderWeather(weatherSlice) {
@@ -1099,14 +1082,6 @@ function startContinuousGps(centerOnFix = false) {
   );
 }
 
-function guidanceSpeech() {
-  const { action, spot } = state.guidance;
-  if (action === 'stay') return `Jää nykyiselle alueelle, ${spot.shortName}.`;
-  if (action === 'move') return `Taksitutkan arvio: aja kohteeseen ${spot.shortName}, noin ${spot.driveMin} minuuttia.`;
-  if (action === 'location') return 'Aseta ensin sijainti.';
-  return null;
-}
-
 function updateCopilotSuggestion(topSpot) {
   const toast = document.getElementById('copilot-toast');
   const { action } = state.guidance;
@@ -1126,11 +1101,6 @@ function updateCopilotSuggestion(topSpot) {
     ? `Jää tähän · ${topSpot.shortName}`
     : `Aja ${topSpot.shortName} · n. ${topSpot.driveMin} min`;
   document.getElementById('copilot-sub').textContent = `Arvio ~${topSpot.estEurPerHour} €/h · ${topSpot.primaryReason}`;
-  const key = `${action}:${topSpot.id}`;
-  if (state.autoAlertEnabled && key !== state.lastSuggestedSpotId && 'speechSynthesis' in window) {
-    state.lastSuggestedSpotId = key;
-    speakGuidance();
-  }
 }
 
 async function setScreenWakeLock(enable) {
@@ -2143,11 +2113,6 @@ function bindEvents() {
     updateDashboard();
   });
 
-  document.getElementById('auto-alert-btn').addEventListener('click', () => {
-    state.autoAlertEnabled = !state.autoAlertEnabled;
-    document.getElementById('auto-alert-btn').classList.toggle('active', state.autoAlertEnabled);
-  });
-
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
@@ -2254,33 +2219,28 @@ function bindEvents() {
   bindToggle('toggle-events', 'showEvents');
   bindToggle('toggle-traffic', 'showTraffic');
 
-  // One-Tap Autonomous Shift Start ("Aloita vuoro": GPS Follow + Auto Voice + Wake Lock)
+  // One-Tap Autonomous Shift Start ("Aloita vuoro": GPS Follow + Wake Lock)
   const startShiftBtn = document.getElementById('start-shift-btn');
   const easyShiftBtn = document.getElementById('easy-shift-btn');
   const toggleShift = () => {
     state.shiftActive = !state.shiftActive;
     if (state.shiftActive) {
       state.followDriver = true;
-      state.autoAlertEnabled = true;
       state.copilotDismissedId = '';
-      document.getElementById('auto-alert-btn').classList.add('active');
       startShiftBtn.classList.add('live');
       startShiftBtn.textContent = '● Vuoro käynnissä';
       if (easyShiftBtn) {
         easyShiftBtn.classList.add('active');
-        easyShiftBtn.textContent = '● Vuoro käynnissä (GPS & puhe päällä) — Lopeta';
+        easyShiftBtn.textContent = '● Vuoro käynnissä (GPS päällä) — Lopeta';
       }
       setScreenWakeLock(true);
       startContinuousGps(true);
-      speakGuidance();
     } else {
-      state.autoAlertEnabled = false;
-      document.getElementById('auto-alert-btn').classList.remove('active');
       startShiftBtn.classList.remove('live');
       startShiftBtn.textContent = 'Aloita vuoro';
       if (easyShiftBtn) {
         easyShiftBtn.classList.remove('active');
-        easyShiftBtn.textContent = '▶ Aloita vuoro (GPS & puhe päälle)';
+        easyShiftBtn.textContent = '▶ Aloita vuoro (GPS päälle)';
       }
       setScreenWakeLock(false);
     }
@@ -2299,7 +2259,6 @@ function bindEvents() {
 
   document.getElementById('easy-to-map-btn').addEventListener('click', () => openMapMode('hotspots'));
   document.getElementById('open-easy-mode-btn').addEventListener('click', () => (easyApp.hidden = false));
-  document.getElementById('easy-speak-btn').addEventListener('click', speakGuidance);
   document.getElementById('easy-details-btn').addEventListener('click', () => {
     if (state.scoredSpots[0]) openAreaDetailSheet(state.scoredSpots[0]);
   });
@@ -2538,8 +2497,6 @@ function bindEvents() {
   });
 
   // Voice Guidance
-  document.getElementById('speak-btn').addEventListener('click', speakGuidance);
-  document.getElementById('driver-speak').addEventListener('click', speakGuidance);
 
   // GPS button (starts/re-centers continuous GPS)
   document.getElementById('easy-locate').addEventListener('click', () => startContinuousGps(true));
@@ -2640,12 +2597,11 @@ function bindEvents() {
     if (!camWallModal.hidden) renderCamWall();
   }, 60 * 1000);
 
-  // Keyboard shortcuts: D = Ajotila, S = Lue ääneen, R = Päivitä, Esc = Sulje
+  // Keyboard shortcuts: D = Ajotila, R = Päivitä, Esc = Sulje
   document.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
     const k = e.key.toLowerCase();
     if (k === 'd') driverOverlay.hidden = !driverOverlay.hidden;
-    else if (k === 's') speakGuidance();
     else if (k === 'r') refreshAllLiveData();
     else if (k === 'escape') {
       driverOverlay.hidden = true;
@@ -2826,11 +2782,6 @@ async function pollIncomingDispatch() {
           navBtn.href = googleMapsUrl(data.lat, data.lng);
         }
         banner.hidden = false;
-      }
-      if ('speechSynthesis' in window) {
-        const u = new SpeechSynthesisUtterance(`Uusi ehdotus kartalta: aja kohteeseen ${data.spotName}. ${data.note || ''}`);
-        u.lang = 'fi-FI';
-        window.speechSynthesis.speak(u);
       }
     }
   } catch {
