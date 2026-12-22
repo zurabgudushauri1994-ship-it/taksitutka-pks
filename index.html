@@ -463,6 +463,88 @@
     </div>
 
     <div class="easy-scroll">
+      <!-- Giant #1 Recommendation Card with Ambient Aura & Apple Fitness Earnings Ring -->
+      <div class="easy-hero-card" id="easy-hero-card">
+        <div class="easy-hero-top-flex">
+          <div class="easy-hero-left">
+            <div class="easy-kicker" id="easy-kicker">PARAS PAIKKA NYT</div>
+            <h2 class="easy-dest" id="easy-dest">Haetaan parasta paikkaa...</h2>
+            <div class="easy-city-line" id="easy-city-line">Helsinki • Espoo • Vantaa</div>
+          </div>
+          <!-- Apple Fitness-Style SVG Kate €/h Gauge -->
+          <div class="earnings-ring-wrap" title="Arvioitu nettokate €/h, ei toteutunut ansio">
+            <svg class="earnings-ring" viewBox="0 0 88 88" aria-hidden="true">
+              <circle class="ring-track" cx="44" cy="44" r="36" />
+              <circle class="ring-fill" id="easy-ring-fill" cx="44" cy="44" r="36" stroke-dasharray="226.2" stroke-dashoffset="90" />
+            </svg>
+            <div class="ring-center">
+              <strong id="easy-eur">-- €</strong>
+              <span>arvio / h</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="easy-wait-spot-box" id="easy-wait-spot-box">
+          <span class="easy-wait-spot-lbl">🅿️ Aja odottamaan tähän:</span>
+          <strong class="easy-wait-spot-val" id="easy-wait-spot">Haetaan tarkkaa osoitetta...</strong>
+        </div>
+
+        <div class="easy-stats-row">
+          <div class="easy-stat">
+            <span class="easy-stat-lbl">Odotusaika</span>
+            <strong class="easy-stat-val" id="easy-wait">~-- min</strong>
+          </div>
+          <div class="easy-stat">
+            <span class="easy-stat-lbl">Kilpailuarvio</span>
+            <strong class="easy-stat-val" id="easy-crowd">--</strong>
+          </div>
+        </div>
+
+        <p class="easy-data-status" id="easy-data-status"></p>
+        <p class="easy-reason" id="easy-reason">Haetaan säätä, lentoja, junia ja liikennettä...</p>
+
+        <div class="easy-app-pill">
+          <span>Avaa sovellus:</span>
+          <strong id="easy-best-app">Bolt</strong>
+        </div>
+
+        <div class="easy-big-actions">
+          <button class="easy-btn-primary" id="easy-locate" type="button">Käytä sijaintiani</button>
+          <a class="easy-btn-primary" id="easy-gmaps" href="#" target="_blank" rel="noopener">🧭 Aloita navigointi</a>
+          <button class="easy-btn-secondary" id="easy-speak-btn">🔊 Lue ääneen</button>
+        </div>
+
+        <!-- 1-Tap Queue Report right on Easy Home Card -->
+        <div class="easy-queue-bar" id="easy-queue-bar">
+          <span class="muted-label">Jonotilanne täällä:</span>
+          <button class="q-btn" data-q="fast">🟢 Nopea</button>
+          <button class="q-btn" data-q="normal">🟡 Norm.</button>
+          <button class="q-btn" data-q="long">🔴 Pitkä jono</button>
+        </div>
+
+        <div class="easy-sub-actions">
+          <a class="easy-text-link" id="easy-waze" href="#" target="_blank" rel="noopener">Avaa Wazessa →</a>
+          <button class="easy-text-link" id="easy-details-btn">Tarkka erittely →</button>
+          <button class="easy-text-link" id="easy-open-map-target">Kartalle →</button>
+        </div>
+      </div>
+
+      <!-- Incoming Dispatcher Push Card (Son -> Iosif live suggestion!) -->
+      <div class="iosif-dispatch-banner" id="iosif-dispatch-banner" hidden>
+        <div class="dispatch-top">
+          <span class="dispatch-badge">📨 EHDOTUS KARTALTA</span>
+          <button class="dispatch-close" id="dispatch-dismiss-btn" aria-label="Sulje">✕</button>
+        </div>
+        <h3 class="dispatch-title" id="dispatch-title">Kohde</h3>
+        <p class="dispatch-sub" id="dispatch-sub"></p>
+        <a class="easy-btn-primary" id="dispatch-nav-btn" href="#" target="_blank" rel="noopener">🧭 Navigoi tähän</a>
+      </div>
+
+      <!-- Urgent Plain-Finnish Notice (only if active) -->
+      <div class="easy-alert-box" id="easy-alert-box" hidden></div>
+
+      <details class="easy-options">
+        <summary>Ajoasetukset</summary>
       <!-- Apple Dynamic Island Live Telemetry Pill -->
       <div class="dynamic-island" id="dynamic-island">
         <span class="di-pulse"></span>
@@ -496,115 +578,7 @@
         <button class="easy-plat-btn" data-city="Vantaa">Vantaa</button>
       </div>
 
-      <!-- Incoming Dispatcher Push Card (Son -> Iosif live suggestion!) -->
-      <div class="iosif-dispatch-banner" id="iosif-dispatch-banner" hidden>
-        <div class="dispatch-top">
-          <span class="dispatch-badge">📨 EHDOTUS KARTALTA</span>
-          <button class="dispatch-close" id="dispatch-dismiss-btn" aria-label="Sulje">✕</button>
-        </div>
-        <h3 class="dispatch-title" id="dispatch-title">Kohde</h3>
-        <p class="dispatch-sub" id="dispatch-sub"></p>
-        <a class="easy-btn-primary" id="dispatch-nav-btn" href="#" target="_blank" rel="noopener">🧭 Navigoi tähän</a>
-      </div>
-
-      <!-- Urgent Plain-Finnish Notice (only if active) -->
-      <div class="easy-alert-box" id="easy-alert-box" hidden></div>
-
-      <!-- Giant #1 Recommendation Card with Ambient Aura & Apple Fitness Earnings Ring -->
-      <div class="easy-hero-card" id="easy-hero-card">
-        <div class="easy-hero-top-flex">
-          <div class="easy-hero-left">
-            <div class="easy-kicker" id="easy-kicker">PARAS PAIKKA NYT</div>
-            <h2 class="easy-dest" id="easy-dest">Haetaan parasta paikkaa...</h2>
-            <div class="easy-city-line" id="easy-city-line">Helsinki • Espoo • Vantaa</div>
-          </div>
-          <!-- Apple Fitness-Style SVG Kate €/h Gauge -->
-          <div class="earnings-ring-wrap" title="Arvioitu nettokate €/h">
-            <svg class="earnings-ring" viewBox="0 0 88 88" aria-hidden="true">
-              <circle class="ring-track" cx="44" cy="44" r="36" />
-              <circle class="ring-fill" id="easy-ring-fill" cx="44" cy="44" r="36" stroke-dasharray="226.2" stroke-dashoffset="90" />
-            </svg>
-            <div class="ring-center">
-              <strong id="easy-eur">-- €</strong>
-              <span>/ tunti</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="easy-wait-spot-box" id="easy-wait-spot-box">
-          <span class="easy-wait-spot-lbl">🅿️ Aja odottamaan tähän:</span>
-          <strong class="easy-wait-spot-val" id="easy-wait-spot">Haetaan tarkkaa osoitetta...</strong>
-        </div>
-
-        <div class="easy-stats-row">
-          <div class="easy-stat">
-            <span class="easy-stat-lbl">Odotusaika</span>
-            <strong class="easy-stat-val" id="easy-wait">~-- min</strong>
-          </div>
-          <div class="easy-stat">
-            <span class="easy-stat-lbl">Muut taksit</span>
-            <strong class="easy-stat-val" id="easy-crowd">--</strong>
-          </div>
-          <div class="easy-stat">
-            <span class="easy-stat-lbl">90 min ennuste</span>
-            <strong class="easy-stat-val blue" id="easy-90m">~-- €</strong>
-          </div>
-        </div>
-
-        <p class="easy-reason" id="easy-reason">Haetaan säätä, lentoja, junia ja liikennettä...</p>
-
-        <div class="easy-app-pill">
-          <span>Avaa sovellus:</span>
-          <strong id="easy-best-app">Bolt</strong>
-        </div>
-
-        <div class="easy-big-actions">
-          <a class="easy-btn-primary" id="easy-gmaps" href="#" target="_blank" rel="noopener">🧭 Aloita navigointi</a>
-          <button class="easy-btn-secondary" id="easy-speak-btn">🔊 Lue ääneen</button>
-        </div>
-
-        <!-- 1-Tap Queue Report right on Easy Home Card -->
-        <div class="easy-queue-bar" id="easy-queue-bar">
-          <span class="muted-label">Jonotilanne täällä:</span>
-          <button class="q-btn" data-q="fast">🟢 Nopea</button>
-          <button class="q-btn" data-q="normal">🟡 Norm.</button>
-          <button class="q-btn" data-q="long">🔴 Pitkä jono</button>
-        </div>
-
-        <div class="easy-sub-actions">
-          <a class="easy-text-link" id="easy-waze" href="#" target="_blank" rel="noopener">Avaa Wazessa →</a>
-          <button class="easy-text-link" id="easy-details-btn">Tarkka erittely →</button>
-          <button class="easy-text-link" id="easy-open-map-target">Kartalle →</button>
-        </div>
-      </div>
-
-      <!-- 4 Safe Parked-Only Driver Event Buttons (True Self-Learning & 30-Day Profit Log) -->
-      <div class="driver-event-card" id="driver-event-card">
-        <div class="driver-event-head">
-          <span class="driver-event-title">📊 Oikea oppiminen (käytä pysähdyksissä)</span>
-          <span class="driver-event-status" id="driver-event-status">Paina "Kyyti päättyi" kun vapaudut</span>
-        </div>
-        <div class="driver-event-grid">
-          <button class="drv-ev-btn ev-green" data-ev="got_ride">🟢 Sain kyydin</button>
-          <button class="drv-ev-btn ev-blue" data-ev="ride_ended">🔵 Kyyti päättyi</button>
-          <button class="drv-ev-btn ev-yellow" data-ev="break">🟡 Tauko</button>
-          <button class="drv-ev-btn ev-red" data-ev="left_empty">🔴 Lähdin ilman kyytiä</button>
-        </div>
-      </div>
-
-      <!-- Live HSL Bus/Tram Delay Action Card (Shows exact area to drive to when buses are late!) -->
-      <div class="bus-delay-card" id="bus-delay-card" hidden>
-        <div class="bus-delay-top">
-          <span class="bus-delay-badge">🚌 BUSSIT MYÖHÄSSÄ NYT</span>
-          <span class="bus-delay-count" id="bus-delay-count">0 vuoroa</span>
-        </div>
-        <h3 class="bus-delay-title" id="bus-delay-title">Aja alueelle...</h3>
-        <p class="bus-delay-detail" id="bus-delay-detail">Pysäkeillä mahdollisesti taksia tilaavia matkustajia.</p>
-        <div class="bus-delay-actions">
-          <a class="apple-btn primary" id="bus-delay-nav" href="#" target="_blank" rel="noopener">🧭 Navigoi alueelle</a>
-          <button class="apple-btn secondary" id="bus-delay-map" type="button">Näytä kartalla</button>
-        </div>
-      </div>
+      </details>
 
       <!-- Apple Weather-Style 2x2 Live Intel Bento Tiles (Color-Coded Glass Badges) -->
       <div class="easy-section-title">Live-tilanne nyt (napauta nähdäksesi lisää)</div>
@@ -714,7 +688,7 @@
     <div class="driver-alert-strip" id="driver-alert-strip" hidden></div>
 
     <div class="driver-main-card">
-      <div class="driver-kicker">PARAS KOHDE NYT</div>
+      <div class="driver-kicker" id="driver-kicker">PARAS KOHDE NYT</div>
       <div class="driver-dest" id="driver-dest">Ladataan...</div>
       <div class="driver-sub" id="driver-sub">Pääkaupunkiseutu</div>
       <div class="driver-reason" id="driver-reason">...</div>

@@ -100,7 +100,7 @@ export async function fetchLiveTrains() {
       const res = await fetch(url, {
         headers: { 'Digitraffic-User': 'TaksitutkaPKS/1.0' },
       });
-      if (!res.ok) return [];
+      if (!res.ok) throw new Error(`Rail ${st.code} HTTP ${res.status}`);
       const data = await res.json();
       return data
         .map((train) => {
@@ -130,6 +130,8 @@ export async function fetchLiveTrains() {
         .filter(Boolean);
     })
   );
+
+  if (results.every((result) => result.status === 'rejected')) throw new Error('Rail data unavailable');
 
   results.forEach((r) => {
     if (r.status === 'fulfilled') allTrains.push(...r.value);
