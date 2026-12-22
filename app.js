@@ -66,6 +66,7 @@ const state = {
   lastSharePushTs: 0,
   trackedTaxi: null,
   weather: null,
+  rainObservations: [],
   trains: [],
   commuterAlerts: [],
   planes: [],
@@ -1241,7 +1242,7 @@ function renderAlphaRadar() {
     stratEl.textContent = buildShiftStrategy(getTargetDate(), state.scoredSpots[0]);
   }
 
-  // 2-hour 15-min Rain/Snow Radar Bars
+  // 2-hour 15-min model precipitation forecast (not radar observations)
   const rainEl = document.getElementById('rain-bars');
   if (rainEl && state.weather?.minutely15?.length) {
     rainEl.innerHTML = state.weather.minutely15
@@ -1886,6 +1887,7 @@ function updateDashboard() {
     events: isNearLive ? freshSignal('events', state.events) : [],
     userPos: decisionPosition,
     portArrivals: isNearLive ? freshPorts : [],
+    rainObservations: state.timeOffsetHours === 0 ? state.rainObservations : [],
   };
   const preliminary = scoreHotspots(scoreInputs);
   const shortlist = preliminary.filter((spot) => spot.driveMin > 0 && (state.city === 'all' || spot.city === state.city))
@@ -1996,6 +1998,7 @@ async function refreshAllLiveData() {
 
   const [
     weatherRes,
+    localRainRes,
     trainsRes,
     commuterRes,
     planesRes,
@@ -2018,6 +2021,10 @@ async function refreshAllLiveData() {
     spotRes,
   ] = await Promise.allSettled([
     fetchWeather(),
+    fetch('/api/local-precipitation', { signal: AbortSignal.timeout(8500) }).then((res) => {
+      if (!res.ok) throw new Error('Paikalliset sadehavainnot eivät ole saatavilla');
+      return res.json();
+    }),
     fetchLiveTrains(),
     fetchAirportCommuterAlerts(),
     fetchOpenSkyPlanes(),
@@ -2054,6 +2061,8 @@ async function refreshAllLiveData() {
   }
 
   if (weatherRes.status === 'fulfilled') state.weather = weatherRes.value;
+  state.rainObservations = localRainRes.status === 'fulfilled' && Array.isArray(localRainRes.value.observations)
+    ? localRainRes.value.observations : [];
   if (trainsRes.status === 'fulfilled') state.trains = trainsRes.value;
   if (commuterRes.status === 'fulfilled') state.commuterAlerts = commuterRes.value;
   if (planesRes.status === 'fulfilled') state.planes = planesRes.value;

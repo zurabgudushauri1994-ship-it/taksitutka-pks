@@ -1,3 +1,4 @@
+import { nearbyRain } from './local-weather.js';
 import { isInactiveEvent, isCancelledFlightStatus } from './signal-status.js';
 
 // PKS (Helsinki, Espoo, Vantaa) — Kalibroitu kysyntä-, kilpailu- ja Kate €/h -moottori
@@ -905,13 +906,14 @@ export function scoreHotspots({
   asOfMs = Date.now(),
   trafficRoutes = {},
   portArrivals = [],
+  rainObservations = [],
 }) {
   const activeEvents = events.filter((ev) => !isInactiveEvent(ev));
   const availableFlights = finaviaFlights.filter((f) =>
     !f.cancelled && !isCancelledFlightStatus(f.status) && Number.isFinite(f.diffMin)
   );
 
-  const { boost: weatherBoost, speedFactor, label: weatherLabel } = computeWeatherBoost(
+  const { speedFactor: regionalSpeedFactor } = computeWeatherBoost(
     weatherSlice,
     fmiAlerts,
     plows
@@ -929,7 +931,7 @@ export function scoreHotspots({
     if (userPos) {
       // Kiertokerroin 1.25 Haversinelle (tiet eivät ole linnuntietä!)
       distanceKm = haversineKm(userPos.lat, userPos.lng, spot.lat, spot.lng) * 1.25;
-      const effectiveSpeedKmh = (distanceKm > 8 ? 44 : 30) * speedFactor;
+      const effectiveSpeedKmh = (distanceKm > 8 ? 44 : 30) * regionalSpeedFactor;
       driveMin = distanceKm < 0.6 ? 0 : Math.max(2, Math.round((distanceKm / effectiveSpeedKmh) * 60));
       const route = trafficRoutes[spot.id];
       if (driveMin > 0 && route?.source === 'tomtom' &&
@@ -944,6 +946,15 @@ export function scoreHotspots({
 
     // Siirtyvä kuski kohtaa kysynnän perillä, ei lähtöhetkellä.
     const arrivalDate = new Date(targetDate.getTime() + driveMin * 60_000);
+    const observedRain = nearbyRain(spot, arrivalDate.getTime(), rainObservations, asOfMs,
+      (a, b) => haversineKm(a.lat, a.lng, b.lat, b.lng));
+    // Replace the precipitation component with the stronger near-term indication.
+    // Station intensity is mm/h, current forecast precipitation is mm / 15 min.
+    const localWeather = observedRain?.intensityMmH > 0
+      ? { ...weatherSlice, precipitation: Math.max(weatherSlice?.precipitation ?? 0, observedRain.intensityMmH / 4) }
+      : weatherSlice;
+    const { boost: weatherBoost, speedFactor, label: weatherLabel } =
+      computeWeatherBoost(localWeather, fmiAlerts, plows);
     const hour = arrivalDate.getHours();
     const minute = arrivalDate.getMinutes();
     const day = arrivalDate.getDay();
@@ -965,7 +976,9 @@ export function scoreHotspots({
     const appliedWeather = spot.type === 'airport' ? Math.round(weatherBoost * 0.45) : weatherBoost;
     raw += appliedWeather;
     if (appliedWeather >= 7) {
-      reasons.push(`Sää nostaa kysyntää: ${weatherLabel}`);
+      const observed = localWeather !== weatherSlice && localWeather.precipitation > 0.05;
+      reasons.push(observed ? `Lähiasema havaitsee sadetta · arvioitu kysyntävaikutus ${weatherLabel}`
+        : `Sää voi nostaa kysyntää: ${weatherLabel}`);
     }
 
     // VR-kaukojunat (aseman matkustajaosuus huomioitu, ei 3x tuplalaskentaa)

@@ -1,3 +1,4 @@
+import { fetchFmiPrecipitation } from './local-weather.js';
 import { fetchPortArrivals, fetchHslDisruptions } from './mobility-signals.js';
 import { fetchLinkedEventFeed } from './linked-events.js';
 import http from 'node:http';
@@ -313,11 +314,25 @@ function cachedFeed(loader, cacheMs = 60_000) {
     return pending;
   };
 }
+const loadLocalRain = cachedFeed(fetchFmiPrecipitation, 180_000);
 const loadPortArrivals = cachedFeed(fetchPortArrivals, 120_000);
 const loadHslDisruptions = cachedFeed(fetchHslDisruptions);
 
 const server = http.createServer(async (req, res) => {
   const urlPath = (req.url || '/').split('?')[0];
+
+  if (urlPath === '/api/local-precipitation') {
+    const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
+    try {
+      const observations = await loadLocalRain();
+      res.writeHead(200, headers);
+      res.end(JSON.stringify({ source: 'Ilmatieteen laitos, CC BY 4.0', observations }));
+    } catch {
+      res.writeHead(503, headers);
+      res.end(JSON.stringify({ observations: [] }));
+    }
+    return;
+  }
 
   if (urlPath === '/api/mobility-signals') {
     const [ports, hsl] = await Promise.allSettled([loadPortArrivals(), loadHslDisruptions()]);

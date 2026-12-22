@@ -1,7 +1,7 @@
 import { fetchLinkedEventFeed, normalizeLinkedEvent, mergeLinkedEvents } from './linked-events.js';
 
 // Reaaliaikaiset avoimen datan haut:
-// 1. Open-Meteo (sää + 15 min sadetutka)
+// 1. Open-Meteo (sää + 15 min sade-ennuste)
 // 2. Fintraffic Digitraffic Rail (VR-kaukojunat + Kehäradan I/P-lentoasemajunien häiriöt)
 // 3. OpenSky Network (Helsinki-Vantaan live ilmatilatutka)
 // 4. Fintraffic Marine AIS (Helsingin live laivatutka)
@@ -57,7 +57,7 @@ export async function fetchWeather() {
     icon: weatherCodeToIcon(data.current.weather_code ?? 0),
   };
 
-  // 15-minute incoming precipitation radar (next 2 hours)
+  // 15-minute precipitation forecast (next 2 hours)
   const minutely15 = [];
   if (data.minutely_15?.time) {
     data.minutely_15.time.forEach((t, idx) => {

@@ -8,3 +8,12 @@
 - Tapahtumat: Helsingin ja Espoon kaupungit / Linked Events (CC BY 4.0). Tietoa suodatetaan ja yhdistetään, eikä tuntematonta päättymisaikaa arvata. Espoon syötteen puuttuminen ei estä Helsingin syötteen käyttöä.
 - Fintraffic / Digitrafficin Port Call: tuetaan varmennettuja Katajanokan EK6/EK7-, Olympiaterminaalin EO1/EO2- ja Länsiterminaalin LJ7/LJ8-laitureita. Muita koodeja ei arvata. Tietoa ei tulkita koko sataman todelliseksi jonoksi eikä samaa saapumista summata AIS:n kanssa.
 - HSL GTFS-RT:n viralliset häiriöt näytetään erillisenä tietona. Reitti- tai pysäkkitunnusta ei kohdisteta kartalle ilman varmistettua sijaintitietoa, joten se ei itsessään anna alueelle kysyntäpisteitä.
+
+## Paikallinen sade
+Ilmatieteen laitoksen avoin WFS-havaintosyöte (CC BY 4.0) tuo PKS:n sääasemien
+sateen intensiteetin ilman avainta tai kuljettajan sijainnin välittämistä FMI:lle.
+Vain enintään 5 km päässä oleva lähin asema voi vaikuttaa arvioon, ja havainnon
+pitää olla saapumishetkellä alle 15 min vanha. Ei yhdistetä summaa ennusteeseen:
+käytetään suurempaa sateen arviota, ja sään kokonaisvaikutus on edelleen katettu.
+Tämä ei ole satelliittikuva eikä todistettu kysyntävaikutus. Puuttuva havainto
+jättää aiemman malliennusteen käyttöön.
