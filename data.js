@@ -1039,7 +1039,7 @@ export function scoreHotspots({
         return eta >= -25 && eta <= 35;
       });
       const portArrival = portArrivals.find((item) => {
-        if (item.terminal !== spot.ferryTerminal || !Number.isFinite(item.observedAt) ||
+        if (item.terminal !== spot.id || !Number.isFinite(item.observedAt) ||
             asOfMs - item.observedAt > 60 * 60_000 || item.observedAt - asOfMs > 60_000) return false;
         const eta = (Date.parse(item.arrivalIso) - arrivalDate.getTime()) / 60_000;
         return eta >= -20 && eta <= 18;

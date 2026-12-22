@@ -3,7 +3,7 @@ const HSL = 'https://realtime.hsl.fi/realtime/service-alerts/v2/hsl';
 const MIN = 60_000;
 
 // Supply only independently verified passenger berths, not entire port areas.
-const BERTHS = { EK6: 'katajanokka' };
+const BERTHS = { EK6: 'katajanokka', EK7: 'katajanokka', EO1: 'olympiaterminaali', EO2: 'olympiaterminaali', LJ7: 'lansisatama', LJ8: 'lansisatama' };
 const EFFECTS = { 1: 'no-service', 2: 'reduced-service', 3: 'significant-delays', 9: 'stop-moved' };
 
 export function normalizePortArrivals(payload, now = Date.now(), berths = BERTHS) {
