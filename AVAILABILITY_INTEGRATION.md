@@ -1,0 +1,44 @@
+# Aluekohtainen taksien saatavuus
+
+Tämä muutos lisää vain lukevan karttatason Taksitutkaan. Valopilkun virallinen ChatGPT-lisäosa tarjoaa kertakyselyissä taksiyhtiöiden saapumisaika-arvioita: https://02taksi.fi/chatgpt/. Emme ole löytäneet dokumentoitua, ulkopuolisille sovelluksille tarkoitettua jatkuvan saatavuuden APIa. Tätä koodia ei ole yhdistetty Valopilkun palvelimeen. Ei tilauksia, henkilötietoja, kuljettajien GPS-paikannusta tai asiakkaan kirjautumistunnusten käyttöä.
+
+## Käyttöönotto
+
+1. Hanki palveluntarjoajalta hyväksytty tietolähde, johon sisältyy lupa julkaista aluekohtaiset tiedot Taksitutkan käyttäjille. Nykyinen Taksitutka-palvelin on julkisesti saavutettavissa, samoin uusi lukurajapinta. Jos sopimus edellyttää yksityistä käyttöä, lisää ensin asianmukainen autentikointi.
+2. Sovita tarjoajan dokumentoitu vastaus alla kuvattuun Taksitutkan omaan JSON-muotoon. Tämä ei ole Valopilkun rajapintaspesifikaatio.
+3. Hyväksy tarjoajan sallima hakutahti. Koodin hakuväli on nyt vähintään 60 sekuntia koko syötteelle, ei jokaiselle alueelle erikseen. Muuta väliä tarvittaessa ennen käyttöönottoa.
+4. Aseta Renderin palvelimen ympäristömuuttujiin `AVAILABILITY_FEED_URL` (HTTPS) ja tarvittaessa `AVAILABILITY_FEED_TOKEN` (Bearer). Älä tallenna tunnuksia GitHubiin. Puuttuva URL jättää toiminnon pois käytöstä.
+5. Kartan Tasot-valikosta valitaan Taksien saapumisaika. Karttamerkit osoittavat kyselyalueen. Merkkiä napauttamalla näkee yhtiöt, ETA-arviot ja havainnon kellonajan. Ei tulkintaa todelliseksi automääräksi.
+6. Palvelin uusii havaintoja minuutin välein käynnissä ollessaan. Käyttöliittymä tarkistaa sen minuutin välein. Renderin nykyinen free-palvelu voi nukahtaa, joten tämä ei takaa ympärivuorokautista valvontaa. Vanhentuneet tai virheelliset tiedot piilotetaan. Historiatallennusta ei vielä ole.
+
+## Taksitutkan syötemuoto (kuvitteellinen esimerkki)
+
+```json
+{
+  "areas": [
+    {
+      "id": "kamppi",
+      "name": "Kamppi",
+      "lat": 60.169,
+      "lng": 24.932,
+      "observedAt": "2027-01-02T00:00:00Z",
+      "options": [
+        {"company": "Testi A", "etaMinutes": 4},
+        {"company": "Testi B", "etaMinutes": 9}
+      ]
+    }
+  ]
+}
+```
+
+Aika on havainnon todellinen UTC-aika ja koordinaatit kyselyalueen keskusta. Älä käytä fiktiivisiä havaintoja tuotannossa. Tyhjä options tarkoittaa, ettei syöte raportoi yhtään vaihtoehtoa tällä alueella. Se ei tarkoita, ettei alueella olisi lainkaan takseja.
+
+## Validointi
+
+`node --test taxi-availability.test.mjs`
+
+Yksikkötestit eivät tee verkkokutsuja. Varmista oikealla hyväksytyllä syötteellä palvelimen vastaus ja puhelimen karttanäkymä ennen tuotantojulkaisua.
+
+## Jatko
+
+Kalibroi saapumisaika-arvioiden suhde oman kuljettajan toteutuneisiin odotusaikoihin. Lyhyt noutoaika voi kertoa hyvästä tarjonnasta, mutta ETA riippuu myös liikenteestä, välitysjärjestelmästä ja kysynnästä. Älä käytä ETAa suoraan kilpailijoiden automääränä tai muutoksen perusteella automaattiseen reittisuositukseen ennen validointia.
