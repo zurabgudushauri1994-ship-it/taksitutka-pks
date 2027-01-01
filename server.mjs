@@ -1,4 +1,6 @@
 import http from 'node:http';
+import { createAvailabilityReader } from './taxi-availability.mjs';
+const readTaxiAvailability = createAvailabilityReader({ url: process.env.AVAILABILITY_FEED_URL, token: process.env.AVAILABILITY_FEED_TOKEN });
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -342,6 +344,12 @@ async function getLiigaPksGames() {
 
 const server = http.createServer(async (req, res) => {
   const urlPath = (req.url || '/').split('?')[0];
+
+  if (urlPath === '/api/taxi-availability') {
+    res.writeHead(req.method === 'GET' ? 200 : 405, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', Allow: 'GET' });
+    res.end(JSON.stringify(req.method === 'GET' ? await readTaxiAvailability() : { error: 'Method not allowed' }));
+    return;
+  }
 
   if (urlPath === '/api/planes') {
     try {
@@ -816,4 +824,8 @@ const geocodeCache = new Map();
 
 server.listen(PORT, HOST, () => {
   console.log(`Taksitutka PKS running at http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
+  if (process.env.AVAILABILITY_FEED_URL) {
+    void readTaxiAvailability();
+    setInterval(() => { void readTaxiAvailability(); }, 60_000).unref();
+  }
 });
