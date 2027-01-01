@@ -42,3 +42,10 @@ Yksikkötestit eivät tee verkkokutsuja. Varmista oikealla hyväksytyllä syött
 ## Jatko
 
 Kalibroi saapumisaika-arvioiden suhde oman kuljettajan toteutuneisiin odotusaikoihin. Lyhyt noutoaika voi kertoa hyvästä tarjonnasta, mutta ETA riippuu myös liikenteestä, välitysjärjestelmästä ja kysynnästä. Älä käytä ETAa suoraan kilpailijoiden automääränä tai muutoksen perusteella automaattiseen reittisuositukseen ennen validointia.
+
+## Rajapintaselvitys 2.1.2027
+
+- Valopilkun oma [Fintraffic NAP -palveluilmoitus](https://finap.fi/mmtis/#/service/3848/5499) listaa GeoJSON- ja GTFS Flex -perustietoviennin. Reaaliaikaisen palvelutiedon URL ja kuvaus: ei ilmoitettu. Nämä viennit eivät ole todistettua live-ETA-syötettä.
+- [Fintrafficin NAP-uudistus](https://www.fintraffic.fi/fi/digitaalisetpalvelut/kansallinen-yhteyspiste-national-access-point-nap) siirtää liikkumispalvelujen julkaisut uuteen yhteyspisteeseen tammikuussa 2027: https://catalog.digitraffic.fi/. Tarkista tulevat Valopilkun julkaisut myös sieltä.
+- Vuoden 2015 [MaaS-kasvukäytäväraportti](https://doczz.net/doc/7059198/maas---suomen-kasvuk%C3%A4yt%C3%A4v%C3%A4) kuvaa Valopilkun pohjalle suunniteltua Taksi-API-kumppanirajapintaa. Nykyistä URL-osoitetta, tarjoajan sopimusta, käyttörajoja tai saatavuussyötteen tukea ei tiedetä.
+- [Valopilkun tekniset yhteyshenkilöt](https://www.valopilkkutaksi.fi/ota-yhteytta/): ICT-johtaja Mika Salminen ja tekninen tuotepäällikkö Anni Kälkäinen. Pyydä lukuoikeudellinen testisyöte tai nykyiset kumppani-API/MCP-ohjeet sekä nimenomainen lupa tarjonnan alueelliseen analyysiin. Aluksi riittää ETA ja aika leimattuna viideltä julkiselta noutopisteeltä, ei tilauksia, henkilötietoja tai yksittäisten kuljettajien GPS-tietoja.
