@@ -140,6 +140,21 @@
             <span>Taksien saapumisaika <small id="taxi-availability-status" aria-live="polite">Pois käytöstä</small></span>
             <input type="checkbox" class="ios-switch" id="toggle-taxi-availability" />
           </label>
+          <details id="taxi-report-panel" style="padding:8px; max-width:280px">
+            <summary>Tuo saatavuusraportti</summary>
+            <p style="font-size:12px">Oma testiraportti tähän selaimeen. Ei automaattista Valopilkku-yhteyttä.</p>
+            <label for="taxi-report-area">Kyselyalue</label>
+            <select id="taxi-report-area" style="width:100%;margin-bottom:6px"></select>
+            <label for="taxi-report-prompt">Kysely tekoälylle</label>
+            <textarea id="taxi-report-prompt" rows="3" readonly style="width:100%;box-sizing:border-box"></textarea>
+            <button type="button" class="apple-btn" id="taxi-report-copy">Kopioi kysely</button>
+            <a href="https://chatgpt.com/plugins/plugin_asdk_app_6ae386682d288191aabfd8acc42e2919" target="_blank" rel="noopener noreferrer">Avaa Valopilkku</a>
+            <label for="taxi-report-input" style="display:block;margin-top:8px">Liitä JSON-vastaus</label>
+            <textarea id="taxi-report-input" rows="4" placeholder="JSON" style="width:100%;box-sizing:border-box"></textarea>
+            <button type="button" class="apple-btn" id="taxi-report-import">Näytä kartalla</button>
+            <button type="button" class="apple-btn" id="taxi-report-clear">Tyhjennä omat</button>
+            <p id="taxi-report-notice" aria-live="polite" style="font-size:12px"></p>
+          </details>
           <label class="layer-row">
             <span>Taksiruuhka (arvio)</span>
             <input type="checkbox" class="ios-switch" id="toggle-crowding" />
