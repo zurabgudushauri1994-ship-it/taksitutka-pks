@@ -1,3 +1,4 @@
+import { initAvailabilityLayer } from './taxi-availability-ui.js';
 import {
   FERRY_WAVES,
   AIRPORT_WAVES,
@@ -3184,6 +3185,7 @@ function setupIosifPinGate() {
 }
 
 initMap();
+initAvailabilityLayer(map, L);
 bindEvents();
 updateDashboard();
 refreshAllLiveData();
