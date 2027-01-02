@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { makeReportPrompt, parseReport, mergeReport } from './taxi-availability-report.js';
+const now = Date.parse('2027-01-02T10:00:00+02:00');
+const sample = {status:'ok',areaId:'kamppi-keskusta',observedAt:new Date(now).toISOString(),options:[{company:'Testi A',etaMinutes:7},{company:'Testi B',etaMinutes:2}]};
+const parse = x => parseReport(JSON.stringify(x),now);
+test('prompt restricts query and matches selected area',()=>{ const p=makeReportPrompt('leppavaara');assert.ok(p.includes('Kauppakeskus Sello'));assert.ok(p.includes('Älä tilaa'));assert.ok(p.includes('"areaId":"leppavaara"'));assert.throws(()=>makeReportPrompt('bad')); });
+test('normalizes and sorts, accepts a fenced report',()=>{const r=parseReport('\x60\x60\x60json\n'+JSON.stringify(sample)+'\n\x60\x60\x60',now);assert.equal(r.fastestEtaMinutes,2);assert.equal(r.source,'manual-report');assert.equal(r.name,'Kamppi');assert.equal(r.options.length,2);});
+test('rejects bad data, unknown area, duplicate companies, invalid ETA and no actual results',()=>{for(const bad of [{...sample,status:'unavailable'},{...sample,areaId:'bad'},{...sample,options:[]},{...sample,options:[{company:'X',etaMinutes:'1'}]},{...sample,options:[{company:'X',etaMinutes:-1}]},{...sample,options:[{company:'X',etaMinutes:1},{company:'x',etaMinutes:2}]}])assert.throws(()=>parse(bad));});
+test('rejects old or future time and missing timezone',()=>{for(const observedAt of [new Date(now-600001).toISOString(),new Date(now+61000).toISOString(),'2027-01-02T08:00:00','garbage'])assert.throws(()=>parse({...sample,observedAt}));});
+test('merges areas, rejects older snapshot, removes stale area',()=>{let a=parse(sample);let b=parse({...sample,areaId:'leppavaara'});let result=mergeReport([a],b,now);assert.equal(result.length,2);let older={...a,observedAt:new Date(now-120000).toISOString()};assert.throws(()=>mergeReport(result,older,now));let newer={...a,observedAt:new Date(now+20000).toISOString()};assert.equal(mergeReport(result,newer,now).length,2);assert.equal(mergeReport([a],b,now+600001).length,1);});
